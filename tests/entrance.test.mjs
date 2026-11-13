@@ -6,10 +6,15 @@ import { registerHooks } from 'node:module'
 import { createRenderer, defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import { createPinia, setActivePinia } from 'pinia'
-import { colorPalettes, useModeStore } from '../src/stores/counter.ts'
+import { colorPalettes, useModeStore, useUserInfoStore } from '../src/stores/counter.ts'
 import { useLinkOpeningStore } from '../src/stores/link-opening.ts'
 import { useActivityMotionStore } from '../src/stores/activity-motion.ts'
-import { personalServices, serviceCategories, serviceLinks } from '../src/data/personal-services.ts'
+import {
+  personalServices,
+  serviceCategories,
+  serviceLinks,
+  visiblePersonalServices
+} from '../src/data/personal-services.ts'
 import { nextSpotlightKey } from '../src/utils/motion-focus.ts'
 import { buildSearchURL, searchEngines } from '../src/data/search-engines.ts'
 import { directory, directoryTopics, featuredSites } from '../src/data/directory.ts'
@@ -29,6 +34,15 @@ import {
   recordHeat,
   writeHeat
 } from '../src/utils/usage-heat.ts'
+
+import {
+  buildSiteSearchItems,
+  computeSearchHeatBonus,
+  extractPinyinTokens,
+  getItemHeatScore,
+  rankSiteSearchItems,
+  scoreSiteSearchItem
+} from '../src/utils/site-search.ts'
 
 function memoryStorage() {
   const values = new Map()
@@ -73,6 +87,83 @@ test('manager, NapCat QQ, and 音乐播放 expose the confirmed tunnel and LAN U
   }
   const urls = personalServices.flatMap(serviceLinks).map((link) => link.url)
   assert.equal(new Set(urls).size, urls.length)
+})
+
+test('KDE and temporary desktops append FRP URLs without replacing domain or internal entries', () => {
+  for (const [name, path, remotePort] of [
+    ['KDE 桌面', '/kde/', 38081],
+    ['临时桌面', '/temp/kde/', 38082]
+  ]) {
+    const matches = personalServices.filter((service) => service.name === name)
+    assert.equal(matches.length, 1)
+    assert.equal(matches[0].category, 'remote-desktop')
+    assert.equal(matches[0].port, 443)
+    assert.deepEqual(serviceLinks(matches[0]), [
+      { label: '外网直达', url: `https://www.xcherry.top${path}` },
+      { label: 'FRP 专用', url: `https://yz.xcherry.top:${remotePort}${path}` },
+      { label: '隧道打开', url: `https://10.2.3.6${path}` },
+      { label: '局域网打开', url: `https://192.168.68.164${path}` }
+    ])
+  }
+})
+
+test('noVNC links from FRP, EasyTier and LAN all enter the Steam startup page', () => {
+  const matches = personalServices.filter((service) => service.name === 'noVNC')
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].category, 'remote-desktop')
+  assert.equal(matches[0].port, 443)
+  assert.deepEqual(serviceLinks(matches[0]), [
+    { label: 'FRP 专用', url: 'https://yz.xcherry.top:38081/steam/' },
+    { label: '隧道打开', url: 'https://10.2.3.6/steam/' },
+    { label: '局域网打开', url: 'https://192.168.68.164/steam/' }
+  ])
+  assert.match(matches[0].description, /启动或检查运行状态后进入 noVNC/)
+})
+
+test('Steam / Sunshine preserves its HTTPS configuration URLs and Moonlight description', () => {
+  const matches = personalServices.filter((service) => service.name === 'Steam / Sunshine')
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].category, 'remote-desktop')
+  assert.deepEqual(serviceLinks(matches[0]), [
+    { label: '隧道打开', url: 'https://10.2.3.6:47990/' },
+    { label: '局域网打开', url: 'https://192.168.68.164:47990/' }
+  ])
+  assert.match(matches[0].description, /Sunshine 配置面板.*Moonlight.*局域网/)
+})
+
+test('public personal services expose Pocket ID and Git, and omit internal IPs when anonymous', () => {
+  const publicServices = visiblePersonalServices(false)
+  assert.deepEqual(
+    publicServices.map((service) => service.name),
+    ['Bitwarden', 'Pocket ID', 'Git', 'Hermes Dashboard', 'KDE 桌面', '临时桌面', 'noVNC']
+  )
+  const pocket = publicServices.find((service) => service.name === 'Pocket ID')
+  const git = publicServices.find((service) => service.name === 'Git')
+  assert.equal(pocket?.category, 'security')
+  assert.equal(git?.category, 'devops')
+  assert.deepEqual(serviceLinks(pocket, { includeInternal: false }), [
+    { label: '外网直达', url: 'https://pocket.xcherry.top/' }
+  ])
+  assert.deepEqual(serviceLinks(git, { includeInternal: false }), [
+    { label: '外网直达', url: 'https://git.xcherry.top/' }
+  ])
+
+  for (const service of publicServices) {
+    const anonLinks = serviceLinks(service, { includeInternal: false })
+    assert.ok(anonLinks.length > 0, `${service.name} should have at least one public link`)
+    assert.ok(
+      anonLinks.every(
+        (link) =>
+          (link.label === '外网直达' || link.label === 'FRP 专用') &&
+          !link.url.includes('192.168.68.') &&
+          !link.url.includes('10.2.3.')
+      )
+    )
+  }
+
+  const allServices = visiblePersonalServices(true)
+  assert.equal(allServices.length, personalServices.length)
+  assert.ok(allServices.some((service) => service.name === 'Home Assistant' && !service.publicAccess))
 })
 
 test('decorative motion has one shared toggle and resets for a new app session', () => {
@@ -336,22 +427,39 @@ test('motion presence reacts to visibility, reduced motion, pause and KeepAlive,
       else delete globalThis[key]
     }
   })
+  const setParent = (element, parent) =>
+    Object.defineProperty(element, 'parent', {
+      value: parent,
+      writable: true,
+      configurable: true,
+      enumerable: false
+    })
   function node(tag) {
-    return { tag, children: [], props: {}, parent: null }
+    const el = { tag, children: [], props: {} }
+    setParent(el, null)
+    return el
   }
   const renderer = createRenderer({
     createElement: node,
-    createText: (text) => ({ ...node('#text'), text }),
-    createComment: (text) => ({ ...node('#comment'), text }),
+    createText: (text) => {
+      const el = { ...node('#text'), text }
+      setParent(el, null)
+      return el
+    },
+    createComment: (text) => {
+      const el = { ...node('#comment'), text }
+      setParent(el, null)
+      return el
+    },
     insert(child, parent, anchor = null) {
       if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
       const index = anchor ? parent.children.indexOf(anchor) : -1
       parent.children.splice(index < 0 ? parent.children.length : index, 0, child)
-      child.parent = parent
+      setParent(child, parent)
     },
     remove(child) {
       if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
-      child.parent = null
+      setParent(child, null)
     },
     setText: (element, text) => {
       element.text = text
@@ -453,6 +561,10 @@ function browser(t, { saved = null, palette = null, dark = false, storageDisable
     setItem(key, value) {
       if (storageDisabled) throw new Error('Storage disabled')
       values.set(key, value)
+    },
+    removeItem(key) {
+      if (storageDisabled) throw new Error('Storage disabled')
+      values.delete(key)
     }
   }
   const globals = {
@@ -463,6 +575,7 @@ function browser(t, { saved = null, palette = null, dark = false, storageDisable
       removeEventListener: (name) => storageListeners.delete(name)
     },
     document: {
+      createElement: () => ({ getContext: () => null }),
       documentElement: {
         dataset: {},
         classList: {
@@ -500,6 +613,15 @@ function browser(t, { saved = null, palette = null, dark = false, storageDisable
       stores.push(store)
       return store
     },
+    createUserStore() {
+      setActivePinia(createPinia())
+      const store = useUserInfoStore()
+      stores.push(store)
+      return store
+    },
+    storageEvent(key) {
+      storageListeners.get('storage')?.({ key })
+    },
     openingStorageChange(value) {
       if (value === null) values.delete('chery-link-opening')
       else values.set('chery-link-opening', value)
@@ -527,6 +649,267 @@ function browser(t, { saved = null, palette = null, dark = false, storageDisable
     }
   }
 }
+
+const sessionUser = { id: 'user-1', name: '测试用户', userName: 'tester' }
+
+async function servicesSession(t, options) {
+  const env = browser(t, options)
+  const user = env.createUserStore()
+  const backend = {
+    calls: 0,
+    errors: [],
+    request: async () => ({ status: true, data: sessionUser }),
+    refresh: async () => ({ status: false, data: null })
+  }
+  globalThis.__servicesSessionTest = backend
+  const moduleURL = (source) => `data:text/javascript,${encodeURIComponent(source)}`
+  const mocks = {
+    'element-plus': moduleURL(`
+      export const ElMessage = { error(message) { globalThis.__servicesSessionTest.errors.push(message) } }
+      export const ElNotification = () => ({ close() {} })
+    `),
+    'chery-fetch': moduleURL(`
+      export class Middleware { constructor(handlers) { this.handlers = handlers } }
+      export const core = () => {}
+      export const ServeCreator = () => () => ({ promise: () => globalThis.__servicesSessionTest.refresh() })
+    `),
+    '@/router': moduleURL('export const router = { currentRoute: { value: {} }, push() {} }'),
+    '@/api/auth': moduleURL(`
+      export function requestCurrentUser() {
+        globalThis.__servicesSessionTest.calls++
+        return { sync: globalThis.__servicesSessionTest.request() }
+      }
+    `)
+  }
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (mocks[specifier]) return { url: mocks[specifier], shortCircuit: true }
+      if (specifier.startsWith('element-plus/'))
+        return { url: moduleURL('export {}'), shortCircuit: true }
+      if (specifier.startsWith('@/'))
+        return nextResolve(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
+      return nextResolve(specifier, context)
+    }
+  })
+  t.after(() => {
+    hooks.deregister()
+    delete globalThis.__servicesSessionTest
+  })
+  const tokens = await import('../src/api/middleware/token.ts')
+  const { servicesSessionGuard: guard } = await import('../src/router/services-session.ts')
+  tokens.clearToken()
+  // Notifications are unrelated to these tests; avoid scheduling their DOM handlers.
+  env.globals.window.isLoginNotificationShow = true
+  const login = () =>
+    tokens.resetToken({ accessToken: 'access', refreshToken: 'refresh', user: sessionUser })
+  return { ...env, user, tokens, guard, backend, login }
+}
+
+const servicesTarget = { name: 'services', fullPath: '/main/services?filter=桌面' }
+const publicFrom = { name: 'entrance', matched: [{}] }
+
+test('cached user info only restores a logged-in UI when both tokens exist', (t) => {
+  const env = browser(t)
+  env.values.set('backend-ui', JSON.stringify(sessionUser))
+  let user = env.createUserStore()
+  assert.equal(user.isLoggedIn, false)
+  env.values.set('accessToken', 'access')
+  user = env.createUserStore()
+  assert.equal(user.isLoggedIn, false)
+  env.values.set('refreshToken', 'refresh')
+  user = env.createUserStore()
+  assert.equal(user.isLoggedIn, true)
+  env.values.delete('refreshToken')
+  env.storageEvent('refreshToken')
+  assert.equal(user.isLoggedIn, false)
+  env.values.set('refreshToken', 'refresh')
+  env.storageEvent('backend-ui')
+  assert.equal(user.isLoggedIn, true)
+  env.values.clear()
+  env.storageEvent(null)
+  assert.equal(user.isLoggedIn, false)
+})
+
+test('service navigation stays available across login/logout without losing route metadata', async (t) => {
+  const env = await servicesSession(t)
+  const { useNavStore } = await import('../src/stores/nav.ts')
+  const nav = useNavStore()
+  assert(nav.nav.some((item) => item.name === 'services'))
+  assert.equal(nav.name2Nav.services.label, '个人服务')
+  assert(nav.nav.some((item) => item.name === 'desktop' && item.label === 'SSH 桌面'))
+  env.login()
+  assert(nav.nav.some((item) => item.name === 'services'))
+  env.tokens.clearToken()
+  assert.equal(env.user.isLoggedIn, false)
+  assert(nav.nav.some((item) => item.name === 'services'))
+  assert(nav.nav.some((item) => item.name === 'entrance'))
+  assert.equal(env.tokens.hasTokenPair(), false)
+  assert.equal(env.values.has('backend-ui'), false)
+  nav.$dispose()
+})
+
+test('another tab removing a token cannot resurrect an in-memory credential', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  env.values.delete('accessToken')
+  env.storageEvent('accessToken')
+  assert.equal(env.user.isLoggedIn, false)
+  assert.equal(env.tokens.getAccessToken(), '')
+  assert.equal(env.tokens.hasTokenPair(), false)
+})
+
+test('session actions still update the UI and memory tokens when storage is unavailable', async (t) => {
+  const env = await servicesSession(t, { storageDisabled: true })
+  env.login()
+  assert.equal(env.user.isLoggedIn, true)
+  assert.equal(env.tokens.hasTokenPair(), true)
+  env.tokens.clearToken()
+  assert.equal(env.user.isLoggedIn, false)
+  assert.equal(env.tokens.hasTokenPair(), false)
+})
+
+test('anonymous service URLs stay open in public mode without redirecting to login', async (t) => {
+  const env = await servicesSession(t)
+  const result = await env.guard(servicesTarget, publicFrom)
+  assert.equal(result, undefined)
+  assert.equal(env.user.isLoggedIn, false)
+  assert.equal(env.backend.calls, 0)
+  assert.equal(await env.guard({ name: 'entrance' }, publicFrom), undefined)
+  assert.equal(await env.guard({ name: 'desktop', fullPath: '/desktop' }, publicFrom), undefined)
+  assert.equal(env.backend.calls, 0)
+})
+
+test('same-sid refresh keeps the desktop identity while a new login signals replacement without clearing new tokens', async (t) => {
+  const env = await servicesSession(t)
+  const token = (sid, revision) => `header.${Buffer.from(JSON.stringify({ sid, revision })).toString('base64url')}.signature`
+  let replacements = 0
+  const stop = env.tokens.onTokenSessionChanged(() => { replacements++ })
+  t.after(stop)
+  env.tokens.resetToken({ accessToken: token('one', 1), refreshToken: 'r1' })
+  env.tokens.resetToken({ accessToken: token('one', 2), refreshToken: 'r2' })
+  assert.equal(replacements, 0)
+  env.tokens.resetToken({ accessToken: token('two', 1), refreshToken: 'r3' })
+  assert.equal(replacements, 1)
+  assert.equal(env.tokens.getAccessToken(), token('two', 1))
+  assert.equal(env.tokens.getRefreshToken(), 'r3')
+})
+
+test('service entry validates existing credentials and falls back to public view when expired', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  env.backend.request = async () => ({ status: true, data: { ...sessionUser, name: '最新资料' } })
+  assert.equal(await env.guard(servicesTarget, publicFrom), undefined)
+  assert.equal(env.backend.calls, 1)
+  assert.equal(env.user.userInfo.name, '最新资料')
+  env.backend.request = async () => ({ status: false, data: null })
+  assert.equal(await env.guard(servicesTarget, publicFrom), undefined)
+  assert.equal(env.user.isLoggedIn, false)
+  assert.equal(env.tokens.hasTokenPair(), false)
+})
+
+test('non-authentication network errors block service entry without deleting credentials', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  env.backend.request = async () => {
+    throw new Error('offline')
+  }
+  assert.equal(await env.guard(servicesTarget, publicFrom), false)
+  assert.deepEqual(await env.guard(servicesTarget, { matched: [] }), { name: 'entrance' })
+  assert.equal(env.user.isLoggedIn, true)
+  assert.equal(env.tokens.hasTokenPair(), true)
+  assert.equal(env.backend.errors.length, 2)
+})
+
+test('logout during validation falls back to anonymous public view without restoring user session', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  env.backend.request = async () => {
+    env.tokens.clearToken()
+    return { status: true, data: sessionUser }
+  }
+  assert.equal(await env.guard(servicesTarget, publicFrom), undefined)
+  assert.equal(env.user.isLoggedIn, false)
+})
+
+test('refresh failure clears the current UI session as well as stored credentials', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  const ctx = { request: { options: {} }, response: {} }
+  await env.tokens.default(ctx, async () => {
+    ctx.response.error = { status: 401 }
+  })
+  assert.equal(ctx.response.error, 'token refresh failed')
+  assert.equal(env.user.isLoggedIn, false)
+  assert.equal(env.tokens.hasTokenPair(), false)
+})
+
+test('successful refresh updates tokens and user state before retrying the request', async (t) => {
+  const env = await servicesSession(t)
+  env.login()
+  env.backend.refresh = async () => ({
+    status: true,
+    data: {
+      accessToken: 'new-access',
+      refreshToken: 'new-refresh',
+      user: { ...sessionUser, name: '刷新后的资料' }
+    }
+  })
+  const ctx = { request: { options: {} }, response: {} }
+  const retries = []
+  await env.tokens.default(ctx, async (retry) => {
+    retries.push(retry)
+    if (!retry) ctx.response.error = { status: 401 }
+  })
+  assert.deepEqual(retries, [undefined, true])
+  assert.equal(env.tokens.getAccessToken(), 'new-access')
+  assert.equal(env.tokens.getRefreshToken(), 'new-refresh')
+  assert.equal(env.user.userInfo.name, '刷新后的资料')
+  assert.equal(ctx.response.error, undefined)
+})
+
+test('late refresh responses cannot restore a logged-out session or overwrite another account', async (t) => {
+  const env = await servicesSession(t)
+  for (const switchAccount of [false, true]) {
+    env.login()
+    env.backend.refresh = async () => {
+      env.tokens.clearToken()
+      if (switchAccount) {
+        env.tokens.resetToken({
+          accessToken: 'other-access',
+          refreshToken: 'other-refresh',
+          user: { id: 'other', name: '另一个用户', userName: 'other' }
+        })
+      }
+      return {
+        status: true,
+        data: { accessToken: 'late-access', refreshToken: 'late-refresh', user: sessionUser }
+      }
+    }
+    const ctx = { request: { options: {} }, response: {} }
+    await env.tokens.default(ctx, async () => {
+      ctx.response.error = { status: 401 }
+    })
+    assert.equal(ctx.response.error, 'token refresh cancelled')
+    assert.equal(env.user.isLoggedIn, switchAccount)
+    assert.equal(env.tokens.getAccessToken(), switchAccount ? 'other-access' : '')
+    if (switchAccount) assert.equal(env.user.userInfo.id, 'other')
+  }
+})
+
+test('personal service rendering, prefetch and tabs support public/private tiers without forced logout eviction', () => {
+  const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+  const home = source('pages/main/entrance/index.vue')
+  assert.match(home, /<RouterLink\s+to="\/main\/services"/)
+  assert.doesNotMatch(home, /<RouterLink\s+v-if="userStore\.isLoggedIn"\s+to="\/main\/services"/)
+  const servicesPage = source('pages/main/services/index.vue')
+  assert.doesNotMatch(servicesPage, /<main\s+v-if="userStore\.isLoggedIn"/)
+  assert.match(servicesPage, /visiblePersonalServices\(userStore\.isLoggedIn\)/)
+  assert.match(servicesPage, /includeInternal:\s*userStore\.isLoggedIn/)
+  assert.match(servicesPage, /登录解锁完整服务/)
+  const tabs = source('components/layer/TabManage.vue')
+  assert.doesNotMatch(tabs, /removePageCahce\('services'\)/)
+  assert.match(source('router/index.ts'), /router\.beforeEach\(servicesSessionGuard\)/)
+})
 
 test('opening preference persists, restores and follows storage changes', (t) => {
   const env = browser(t)
@@ -1073,4 +1456,127 @@ test('entrance footer exposes package version from injected __APP_VERSION__', as
   const { bumpPatchVersion } = await import('../scripts/deploy.mjs')
   assert.equal(bumpPatchVersion('1.0.0'), '1.0.1')
   assert.equal(bumpPatchVersion('0.0.0'), '1.0.1')
+})
+
+test('site search supports subsequence and pinyin matching for bb -> bilibili/bbc and bl -> bilibili', () => {
+  const items = buildSiteSearchItems({ isLoggedIn: false })
+
+  const bbResults = rankSiteSearchItems(items, 'bb')
+  const bbNames = bbResults.map((item) => item.name)
+  assert.ok(
+    bbNames.includes('BBC 中文'),
+    `Expected 'bb' results to include 'BBC 中文', got: ${bbNames.slice(0, 10).join(', ')}`
+  )
+  assert.ok(
+    bbNames.includes('哔哩哔哩'),
+    `Expected 'bb' results to include '哔哩哔哩' (bilibili), got: ${bbNames.slice(0, 10).join(', ')}`
+  )
+
+  const blResults = rankSiteSearchItems(items, 'bl')
+  const blNames = blResults.map((item) => item.name)
+  assert.ok(
+    blNames.includes('哔哩哔哩'),
+    `Expected 'bl' results to include '哔哩哔哩' (bilibili), got: ${blNames.slice(0, 10).join(', ')}`
+  )
+  assert.ok(
+    blNames.indexOf('哔哩哔哩') < 6,
+    `Expected '哔哩哔哩' to rank near top for 'bl', index was ${blNames.indexOf('哔哩哔哩')}`
+  )
+
+  const biliPinyin = extractPinyinTokens('哔哩哔哩')
+  assert.equal(biliPinyin.full, 'bilibili')
+  assert.equal(biliPinyin.initials, 'blbl')
+})
+
+test('site search includes personal services respecting login visibility and ranks exact/prefix higher than loose subsequence', () => {
+  const anonItems = buildSiteSearchItems({ isLoggedIn: false })
+  const authedItems = buildSiteSearchItems({ isLoggedIn: true })
+
+  assert.equal(
+    anonItems.some((item) => item.kind === 'service' && item.name === 'Bitwarden'),
+    true
+  )
+  assert.equal(
+    anonItems.some((item) => item.kind === 'service' && item.name === 'Home Assistant'),
+    false
+  )
+  assert.equal(
+    authedItems.some((item) => item.kind === 'service' && item.name === 'Home Assistant'),
+    true
+  )
+
+  const bwResults = rankSiteSearchItems(authedItems, 'bw')
+  assert.equal(bwResults.some((item) => item.name === 'Bitwarden'), true)
+
+  const dyjResults = rankSiteSearchItems(authedItems, 'dyj')
+  assert.equal(dyjResults[0]?.name, '打印机')
+
+  const bbcExactScore = scoreSiteSearchItem(
+    anonItems.find((item) => item.name === 'BBC 中文'),
+    'bbc'
+  )
+  const biliSubseqScore = scoreSiteSearchItem(
+    anonItems.find((item) => item.name === '哔哩哔哩'),
+    'bb'
+  )
+  assert.equal(typeof bbcExactScore, 'number')
+  assert.equal(typeof biliSubseqScore, 'number')
+  assert.equal(
+    rankSiteSearchItems(anonItems, 'bbc')[0]?.name,
+    'BBC 中文'
+  )
+})
+
+test('entrance opens modal site search dialog with desktop icon tiles instead of inline input filtering', () => {
+  const home = readFileSync(
+    new URL('../src/pages/main/entrance/index.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(home, /<SiteSearchDialog/)
+  assert.match(home, /openSiteSearchDialog/)
+  assert.match(home, /aria-haspopup="dialog"/)
+
+  const dialog = readFileSync(
+    new URL('../src/pages/main/entrance/SiteSearchDialog.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(dialog, /desktop-icon-grid/)
+  assert.match(dialog, /desktop-icon-tile/)
+  assert.match(dialog, /desktop-tile-icon/)
+  assert.match(dialog, /desktop-tile-name/)
+})
+
+test('site search prioritizes user usage habits both on empty query and during fuzzy/prefix queries', () => {
+  const authedItems = buildSiteSearchItems({ isLoggedIn: true })
+  const bili = authedItems.find((item) => item.name === '哔哩哔哩')
+  const bbc = authedItems.find((item) => item.name === 'BBC 中文')
+  const hermes = authedItems.find((item) => item.name === 'Hermes Dashboard')
+  assert.ok(bili && bbc && hermes)
+
+  // 1. 无搜索词时：有使用热度的入口按热度降序置顶，其余入口保持原顺序
+  const emptyHeat = {
+    [bili.url]: 5,
+    'http://192.168.68.164:9119/': 9 // Hermes 的局域网入口热度也能跨入口聚合到该服务
+  }
+  const defaultRanked = rankSiteSearchItems(authedItems, '', emptyHeat)
+  assert.equal(defaultRanked[0]?.name, 'Hermes Dashboard')
+  assert.equal(defaultRanked[1]?.name, '哔哩哔哩')
+  assert.equal(getItemHeatScore(hermes, emptyHeat), 9)
+
+  // 2. 有搜索词（如输入 'bb'）时：无热度下 'BBC 中文'（前缀匹配）排在 '哔哩哔哩'（子序列匹配）前；
+  //    但当用户经常访问 '哔哩哔哩' 时，使用习惯加权使其反超排到第一位
+  const coldBb = rankSiteSearchItems(authedItems, 'bb')
+  assert.ok(coldBb.findIndex((i) => i.name === 'BBC 中文') < coldBb.findIndex((i) => i.name === '哔哩哔哩'))
+
+  const warmBb = rankSiteSearchItems(authedItems, 'bb', { [bili.url]: 3 })
+  assert.equal(warmBb[0]?.name, '哔哩哔哩')
+  assert.ok(computeSearchHeatBonus(3) >= 85)
+
+  // 3. 个人服务页面点击入口也记录到共享热度键 SITE_HEAT_KEY
+  const servicesPage = readFileSync(
+    new URL('../src/pages/main/services/index.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(servicesPage, /recordServiceVisit/)
+  assert.match(servicesPage, /SITE_HEAT_KEY/)
 })
