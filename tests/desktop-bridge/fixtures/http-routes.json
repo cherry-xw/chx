@@ -1,0 +1,6 @@
+[
+  { "method": "POST", "path": "/api/desktop/desktops", "bodyKind": "json", "body": { "clientInstanceId": "client-1" }, "responseKind": "json" },
+  { "method": "POST", "path": "/api/desktop/connections/c-1/files/delete", "bodyKind": "json", "body": { "path": "/home/u/旧文件.txt" }, "responseKind": "json" },
+  { "method": "POST", "path": "/api/desktop/connections/c-1/files/transfer", "bodyKind": "json", "body": { "sourcePath": "/home/u/a", "targetDirectory": "/home/u/b", "mode": "copy" }, "responseKind": "json" },
+  { "method": "GET", "path": "/api/desktop/connections/c-1/files", "query": { "path": "/home/u/中文", "hidden": "1", "limit": "100" }, "bodyKind": "none", "responseKind": "json" }
+]

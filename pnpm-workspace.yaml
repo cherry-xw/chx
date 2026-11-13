@@ -1,3 +1,5 @@
 packages:
   - workspace/frontend
   - workspace/backend
+  - workspace/browser-extension
+  - workspace/local-runtime
