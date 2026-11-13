@@ -7,16 +7,17 @@
  * 产物内容（dist/）：
  *   - 运行时目录：bin/、db/、routes/、utils/
  *   - 运行时入口与配置：app.js、config.js、.env.example
- *   - 依赖清单：裁剪掉开发期依赖后的 package.json 与 package-lock.json
+ *   - 依赖清单：生产 package.json 与从根锁导出的 pnpm-lock.yaml
  */
 const fs = require('fs');
 const path = require('path');
+const { createDesktopNotices } = require('../../../tools/desktop-notices.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
 
-const RUNTIME_DIRS = ['bin', 'db', 'routes', 'utils'];
-const RUNTIME_FILES = ['app.js', 'config.js', 'ecosystem.config.js', '.env.example'];
+const RUNTIME_DIRS = ['bin', 'db', 'routes', 'utils', 'desktop'];
+const RUNTIME_FILES = ['app.js', 'config.js', 'ecosystem.config.js', '.env.example', '.env.desktop.example'];
 const DEV_ONLY_DEPS = new Set(['nodemon']);
 
 function buildProductionPackageJson(pkgPath) {
@@ -33,12 +34,38 @@ function buildProductionPackageJson(pkgPath) {
     name: raw.name,
     version: raw.version,
     private: raw.private !== false,
+    packageManager: 'pnpm@9.15.0',
+    engines: raw.engines,
     scripts: {
       start: 'node ./bin/www',
+      'start:desktop': 'node ./desktop/bin/www.js',
       dispose: 'pm2 startOrRestart ecosystem.config.js'
     },
     dependencies
   };
+}
+
+function buildProductionLockfile(source, dependencies) {
+  if (!source.startsWith("lockfileVersion: '9.0'")) throw new Error('[build] Unsupported pnpm lockfile format');
+  const importer = source.match(/^  workspace\/backend:\n([\s\S]*?)(?=^  \S|^packages:)/m)?.[1];
+  const entries = importer?.match(/^    dependencies:\n([\s\S]*?)(?=^    \S|$(?![\s\S]))/m)?.[1];
+  if (!entries) throw new Error('[build] Root lockfile has no backend dependencies');
+  const blocks = entries.match(/^      \S[^\n]*:\n(?:^        [^\n]*\n)*/gm) || [];
+  const selected = [];
+  const found = new Set();
+  for (const block of blocks) {
+    const name = block.split(':\n')[0].trim().replace(/^['"]|['"]$/g, '');
+    if (!Object.hasOwn(dependencies, name)) continue;
+    const specifier = block.match(/^        specifier: (.+)$/m)?.[1].replace(/^['"]|['"]$/g, '');
+    if (specifier !== dependencies[name]) throw new Error(`[build] Lockfile specifier mismatch: ${name}`);
+    found.add(name);
+    selected.push(block);
+  }
+  if (found.size !== Object.keys(dependencies).length) throw new Error('[build] Backend dependencies missing from root lockfile');
+  const header = source.slice(0, source.indexOf('importers:'));
+  const graph = source.slice(source.indexOf('\npackages:'));
+  if (!graph.startsWith('\npackages:')) throw new Error('[build] Lockfile package graph missing');
+  return `${header}importers:\n\n  .:\n    dependencies:\n${selected.join('')}${graph}`;
 }
 
 function build() {
@@ -65,6 +92,14 @@ function build() {
   if (fs.existsSync(wwwPath)) {
     fs.chmodSync(wwwPath, 0o755);
   }
+  const desktopWwwPath = path.join(DIST_DIR, 'desktop', 'bin', 'www.js');
+  if (fs.existsSync(desktopWwwPath)) {
+    fs.chmodSync(desktopWwwPath, 0o755);
+  }
+  const helperPyPath = path.join(DIST_DIR, 'desktop', 'helper', 'desktop_helper.py');
+  if (fs.existsSync(helperPyPath)) {
+    fs.chmodSync(helperPyPath, 0o755);
+  }
 
   const prodPkg = buildProductionPackageJson(path.join(ROOT, 'package.json'));
   fs.writeFileSync(
@@ -72,13 +107,20 @@ function build() {
     `${JSON.stringify(prodPkg, null, 2)}\n`,
     'utf8'
   );
+  const rootLockPath = path.resolve(ROOT, '../../pnpm-lock.yaml');
+  fs.writeFileSync(path.join(DIST_DIR, 'pnpm-lock.yaml'), buildProductionLockfile(fs.readFileSync(rootLockPath, 'utf8'), prodPkg.dependencies));
+  fs.writeFileSync(path.join(DIST_DIR, 'desktop-third-party-notices.txt'), createDesktopNotices(ROOT).text);
 
   console.log(`[build] 后端发布包已生成：${DIST_DIR}`);
 }
 
-try {
-  build();
-} catch (err) {
-  console.error(err.message || err);
-  process.exit(1);
+if (require.main === module) {
+  try {
+    build();
+  } catch (err) {
+    console.error(err.message || err);
+    process.exitCode = 1;
+  }
 }
+
+module.exports = { buildProductionPackageJson, buildProductionLockfile };

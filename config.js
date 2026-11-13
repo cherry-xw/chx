@@ -33,6 +33,12 @@ function loadConfig(overrides = {}) {
   const refreshTokenTtl = Number(
     overrides.refreshTokenTtl || process.env.REFRESH_TOKEN_TTL || 7 * 24 * 60 * 60
   );
+  const desktopInternalSecret = String(
+    overrides.desktopInternalSecret ??
+      process.env.DESKTOP_INTERNAL_SECRET ??
+      process.env.AUTH_INTERNAL_SECRET ??
+      ''
+  ).trim();
 
   const pocketIdIssuer = (
     overrides.pocketIdIssuer ??
@@ -69,6 +75,7 @@ function loadConfig(overrides = {}) {
     refreshTokenSecret,
     accessTokenTtl,
     refreshTokenTtl,
+    desktopInternalSecret,
     pocketId: {
       issuer: pocketIdIssuer,
       clientId: pocketIdClientId,

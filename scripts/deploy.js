@@ -70,7 +70,7 @@ function loadEnv(file) {
 }
 
 function run(cmd, args, opts = {}) {
-  console.log(`[deploy] $ ${[cmd, ...args].join(' ')}`);
+  console.log(`[deploy] $ ${[cmd, ...args.map((value, index) => cmd === 'sshpass' && args[index - 1] === '-p' ? '[REDACTED]' : value)].join(' ')}`);
   const res = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
   if (res.error) {
     console.error(`[deploy] 执行失败：${res.error.message}`);

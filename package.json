@@ -1,17 +1,24 @@
 {
   "name": "cheryservice",
-  "version": "1.0.0",
+  "version": "1.0.11",
   "private": true,
+  "engines": {
+    "node": ">=22.12 <23"
+  },
   "scripts": {
     "serve": "nodemon ./bin/www",
     "start": "node ./bin/www",
     "build": "node scripts/build.js",
+    "build:desktop-core": "node scripts/export-desktop-core.js",
     "deploy": "node scripts/deploy.js",
     "dispose": "pm2 startOrRestart ecosystem.config.js",
-    "test": "node --test tests/auth.test.js"
+    "serve:desktop": "nodemon ./desktop/bin/www.js",
+    "start:desktop": "node ./desktop/bin/www.js",
+    "test": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/auth.test.js 'tests/desktop/*.test.js'"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
+    "busboy": "^1.6.0",
     "cookie-parser": "~1.4.4",
     "cors": "^2.8.5",
     "crypto-js": "^4.1.1",
@@ -21,7 +28,9 @@
     "jsonwebtoken": "^8.5.1",
     "morgan": "~1.9.1",
     "nanoid": "^3.1.23",
-    "pm2": "^7.1.1"
+    "pm2": "^7.1.1",
+    "ssh2": "^1.17.0",
+    "ws": "^8.22.1"
   },
   "devDependencies": {
     "eslint": "^8.2.0",
