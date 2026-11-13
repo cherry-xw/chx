@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   TopRight,
   Connection,
   Search,
   Close,
   Lock,
+  Key,
+  Collection,
   HomeFilled,
   Switch,
   Film,
@@ -22,17 +25,26 @@ import { usePanelMotion } from '@/composables/usePanelMotion'
 import MotionGlow from '@/components/motion/MotionGlow.vue'
 import MotionText from '@/components/motion/MotionText.vue'
 import { useAmbientFocus } from '@/composables/useAmbientFocus'
+import { useUserInfoStore } from '@/stores/counter'
+import { encode } from '@/utils/common'
 import {
   personalServices,
   serviceCategories,
   serviceLinks,
+  visiblePersonalServices,
   type ServiceCategoryId
 } from '@/data/personal-services'
+import { readHeat, recordHeat, SITE_HEAT_KEY, writeHeat } from '@/utils/usage-heat'
 
 defineOptions({ name: 'PersonalServicesView' })
+const route = useRoute()
+const router = useRouter()
+const userStore = useUserInfoStore()
 const currentHost = window.location.hostname
 const serviceIcons: Readonly<Record<string, Component>> = {
   Lock,
+  Key,
+  Collection,
   HomeFilled,
   Switch,
   Film,
@@ -52,18 +64,33 @@ const query = ref('')
 const searchInput = ref<HTMLInputElement>()
 const results = ref<HTMLElement>()
 const { update: updatePanels, cancel: cancelAnimation } = usePanelMotion(results, '.service-card')
-const services = personalServices.map((service) => ({ ...service, links: serviceLinks(service) }))
-const categoryOptions: { value: CategoryFilter; label: string; count: number }[] = [
-  { value: 'all', label: '全部服务', count: services.length },
-  ...serviceCategories.map((category) => ({
-    value: category.id,
-    label: category.name,
-    count: services.filter((service) => service.category === category.id).length
+const visibleServices = computed(() =>
+  visiblePersonalServices(userStore.isLoggedIn).map((service) => ({
+    ...service,
+    links: serviceLinks(service, { includeInternal: userStore.isLoggedIn })
   }))
-]
+)
+const privateServiceCount = computed(() =>
+  Math.max(0, personalServices.length - visibleServices.value.length)
+)
+const categoryOptions = computed<{ value: CategoryFilter; label: string; count: number }[]>(() => [
+  { value: 'all', label: '全部服务', count: visibleServices.value.length },
+  ...serviceCategories
+    .map((category) => ({
+      value: category.id,
+      label: category.name,
+      count: visibleServices.value.filter((service) => service.category === category.id).length
+    }))
+    .filter((option) => option.count > 0)
+])
+watch(categoryOptions, (options) => {
+  if (!options.some((option) => option.value === categoryFilter.value)) {
+    categoryFilter.value = 'all'
+  }
+})
 const filteredServices = computed(() => {
   const term = query.value.trim().toLocaleLowerCase()
-  return services
+  return visibleServices.value
     .filter(
       (service) =>
         (categoryFilter.value === 'all' || service.category === categoryFilter.value) &&
@@ -126,16 +153,32 @@ function clearQuery() {
   query.value = ''
   searchInput.value?.focus()
 }
+function goLogin() {
+  const from = encode(route.fullPath || '/main/services')
+  void router.push({ path: '/login', query: { from } })
+}
+function recordServiceVisit(url: string) {
+  writeHeat(SITE_HEAT_KEY, recordHeat(readHeat(SITE_HEAT_KEY), url))
+}
 </script>
 
 <template>
   <main ref="servicesRoot" class="personal-services" :data-motion-active="pageMotion">
     <header class="services-header">
       <h1>个人服务</h1>
-      <span>{{ services.length }} 个服务</span
-      ><span class="current-host"
-        >当前来源 <code>{{ currentHost }}</code></span
+      <span v-if="userStore.isLoggedIn">{{ visibleServices.length }} 个服务</span>
+      <span v-else
+        >{{ visibleServices.length }} 个公开服务 · 另有 {{ privateServiceCount }} 个私有服务</span
       >
+      <button
+        v-if="!userStore.isLoggedIn"
+        type="button"
+        class="services-login-cta"
+        @click="goLogin"
+      >
+        <Lock aria-hidden="true" />登录解锁完整服务
+      </button>
+      <span class="current-host">当前来源 <code>{{ currentHost }}</code></span>
     </header>
 
     <div class="services-layout">
@@ -224,6 +267,7 @@ function clearQuery() {
                       "
                       target="_blank"
                       rel="noopener noreferrer"
+                      @click="recordServiceVisit(service.primary.url)"
                     >
                       {{ service.primary.label }}<TopRight aria-hidden="true" />
                     </a>
@@ -236,6 +280,7 @@ function clearQuery() {
                         :aria-label="service.name + ' · ' + link.label + '（在新标签页打开）'"
                         target="_blank"
                         rel="noopener noreferrer"
+                        @click="recordServiceVisit(link.url)"
                         >{{ link.label }}<TopRight aria-hidden="true"
                       /></a>
                     </div>
@@ -285,6 +330,29 @@ h1 {
 .services-header > span {
   font-size: 11px;
   color: var(--color-text-muted);
+}
+.services-login-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border-hover);
+  border-radius: 2px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 100ms var(--ease-out);
+}
+.services-login-cta svg {
+  width: 12px;
+  height: 12px;
+}
+.services-login-cta:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .services-header .current-host {
   margin-left: auto;
@@ -665,6 +733,7 @@ footer svg {
   height: 10px;
 }
 .primary-link:active:not(:focus-visible),
+.services-login-cta:active:not(:focus-visible),
 .category-filters button:active:not(:focus-visible) {
   transform: scale(0.97);
 }
@@ -707,6 +776,7 @@ footer svg {
 }
 @media (pointer: coarse) {
   .primary-link,
+  .services-login-cta,
   .alternative-links a,
   .category-filters button {
     min-height: 34px;
@@ -718,6 +788,7 @@ footer svg {
   }
   .primary-link,
   .primary-link svg,
+  .services-login-cta,
   .category-filters button {
     transform: none !important;
     transition: none;

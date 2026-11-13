@@ -62,7 +62,8 @@ function focusSearch(event: KeyboardEvent) {
     event.defaultPrevented ||
     event.isComposing ||
     event.keyCode === 229 ||
-    document.querySelector('dialog[open]')
+    document.querySelector('dialog[open]') ||
+    input.value?.closest('[inert]')
   )
     return
   if (
@@ -92,7 +93,7 @@ onMounted(() => {
     if (autoFocused) return
     autoFocused = true
     if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
-    if (document.querySelector('dialog[open]')) return
+    if (document.querySelector('dialog[open]') || input.value?.closest('[inert]')) return
     if (document.activeElement && document.activeElement !== document.body) return
     input.value?.focus({ preventScroll: true })
   })

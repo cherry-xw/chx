@@ -9,6 +9,8 @@
  * 而不是永远被几个月的旧使用记录压住）。
  */
 export const HEAT_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000 // 半衰期：7 天
+/** 站点与个人服务共用的本地使用热度存储键。 */
+export const SITE_HEAT_KEY = 'chery-usage-sites'
 /** 热度达到该分数才算"有效使用"，用于抑制小样本导致的默认优先级抖动。 */
 export const MIN_ACTIVE_SCORE = 3
 /** 低于该分数的条目视为已冷却，读取时清除，避免死数据无限累积。 */

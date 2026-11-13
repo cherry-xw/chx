@@ -5,7 +5,7 @@ export const serviceCategories = [
   { id: 'media', name: '媒体', caption: '影音库与直播' },
   { id: 'downloads', name: '下载', caption: 'BT 与离线下载' },
   { id: 'devops', name: '开发与运维', caption: '网页 IDE 与主机管理' },
-  { id: 'remote-desktop', name: '远程桌面', caption: '长期与临时桌面' },
+  { id: 'remote-desktop', name: '远程桌面', caption: '长期、临时桌面与游戏串流' },
   { id: 'smart-home', name: '智能家居', caption: '灯光、空调与自动化' },
   { id: 'devices', name: '通讯与硬件', caption: '机器人面板与打印设备' }
 ] as const satisfies ReadonlyArray<{ id: string; name: string; caption: string }>
@@ -20,7 +20,9 @@ export interface PersonalService {
   port: number
   lan: boolean
   vpn: boolean
+  publicAccess?: boolean
   domainUrl?: string
+  frpUrl?: string
   path?: string
   https?: boolean
   lanHost?: string
@@ -30,6 +32,10 @@ export interface PersonalService {
 export interface ServiceLink {
   label: string
   url: string
+}
+
+export interface ServiceLinksOptions {
+  includeInternal?: boolean
 }
 
 // 迁入本机 80 端口服务导航；地址按服务原有的网络入口维护。
@@ -44,7 +50,20 @@ export const personalServices: PersonalService[] = [
     port: 6666,
     lan: false,
     vpn: false,
+    publicAccess: true,
     domainUrl: 'https://www.xcherry.top/bit/'
+  },
+  {
+    name: 'Pocket ID',
+    icon: 'Key',
+    category: 'security',
+    description: '统一身份认证与通行密钥管理（OIDC / Passkey）',
+    port: 443,
+    lan: false,
+    vpn: false,
+    https: true,
+    publicAccess: true,
+    domainUrl: 'https://pocket.xcherry.top/'
   },
   {
     name: 'Home Assistant',
@@ -101,6 +120,18 @@ export const personalServices: PersonalService[] = [
     vpn: true
   },
   {
+    name: 'Git',
+    icon: 'Collection',
+    category: 'devops',
+    description: '代码托管与 Git 仓库服务',
+    port: 443,
+    lan: false,
+    vpn: false,
+    https: true,
+    publicAccess: true,
+    domainUrl: 'https://git.xcherry.top/'
+  },
+  {
     name: 'code-server',
     icon: 'Monitor',
     category: 'devops',
@@ -117,6 +148,7 @@ export const personalServices: PersonalService[] = [
     port: 9119,
     lan: true,
     vpn: true,
+    publicAccess: true,
     domainUrl: 'https://hermes.xcherry.top/'
   },
   {
@@ -157,7 +189,9 @@ export const personalServices: PersonalService[] = [
     lan: true,
     vpn: true,
     https: true,
-    domainUrl: 'https://www.xcherry.top/kde/'
+    publicAccess: true,
+    domainUrl: 'https://www.xcherry.top/kde/',
+    frpUrl: 'https://yz.xcherry.top:38081/kde/'
   },
   {
     name: '临时桌面',
@@ -169,7 +203,32 @@ export const personalServices: PersonalService[] = [
     lan: true,
     vpn: true,
     https: true,
-    domainUrl: 'https://www.xcherry.top/temp/kde/'
+    publicAccess: true,
+    domainUrl: 'https://www.xcherry.top/temp/kde/',
+    frpUrl: 'https://yz.xcherry.top:38082/temp/kde/'
+  },
+  {
+    name: 'Steam / Sunshine',
+    icon: 'Platform',
+    category: 'remote-desktop',
+    description: 'Sunshine 配置面板；使用 Moonlight 客户端串流 Steam 游戏或桌面，支持局域网',
+    port: 47990,
+    lan: true,
+    vpn: true,
+    https: true
+  },
+  {
+    name: 'noVNC',
+    icon: 'Monitor',
+    category: 'remote-desktop',
+    description: 'Steam 桌面控制入口：启动或检查运行状态后进入 noVNC',
+    port: 443,
+    path: '/steam/',
+    lan: true,
+    vpn: true,
+    https: true,
+    publicAccess: true,
+    frpUrl: 'https://yz.xcherry.top:38081/steam/'
   },
   {
     name: '打印机',
@@ -184,9 +243,21 @@ export const personalServices: PersonalService[] = [
   }
 ]
 
-export function serviceLinks(service: PersonalService): ServiceLink[] {
+export function visiblePersonalServices(isLoggedIn = true): PersonalService[] {
+  return isLoggedIn
+    ? personalServices
+    : personalServices.filter((service) => service.publicAccess === true)
+}
+
+export function serviceLinks(
+  service: PersonalService,
+  options?: ServiceLinksOptions
+): ServiceLink[] {
+  const includeInternal = options?.includeInternal ?? true
   const links: ServiceLink[] = []
   if (service.domainUrl) links.push({ label: '外网直达', url: service.domainUrl })
+  if (service.frpUrl) links.push({ label: 'FRP 专用', url: service.frpUrl })
+  if (!includeInternal) return links
   const protocol = service.https ? 'https' : 'http'
   const port = service.https && service.port === 443 ? '' : `:${service.port}`
   const path = service.path || '/'

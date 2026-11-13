@@ -41,19 +41,28 @@ import {
 import { DragHandle, SlickItem, SlickList } from 'vue-slicksort'
 import { useDirectoryLayoutStore } from '@/stores/directory-layout'
 import { useLinkOpeningStore } from '@/stores/link-opening'
+import { useUserInfoStore } from '@/stores/counter'
 import SiteCard from './SiteCard.vue'
+import SiteSearchDialog from './SiteSearchDialog.vue'
 import MotionText from '@/components/motion/MotionText.vue'
 import TopicPulse from '@/components/motion/TopicPulse.vue'
 import { useAmbientFocus } from '@/composables/useAmbientFocus'
 import { usePanelMotion } from '@/composables/usePanelMotion'
 import {
+  heatScore,
   maxHeat,
   MIN_ACTIVE_SCORE,
   pickTopByHeat,
   readHeat,
   recordHeat,
+  SITE_HEAT_KEY,
   writeHeat
 } from '@/utils/usage-heat'
+import {
+  buildSiteSearchItems,
+  rankSiteSearchItems,
+  type SiteSearchItem
+} from '@/utils/site-search'
 
 defineOptions({ name: 'EntranceView' })
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0'
@@ -64,21 +73,22 @@ function prefetchServices() {
     servicesPrefetch = undefined
   })
 }
-onMounted(() => {
-  if (typeof window.requestIdleCallback === 'function') {
-    prefetchIdleHandle = window.requestIdleCallback(prefetchServices, { timeout: 3000 })
-  } else {
-    prefetchIdleHandle = window.setTimeout(prefetchServices, 2500)
-  }
-})
-onBeforeUnmount(() => {
+function cancelServicesPrefetch() {
   if (prefetchIdleHandle === undefined) return
   if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(prefetchIdleHandle)
   else window.clearTimeout(prefetchIdleHandle)
-})
+  prefetchIdleHandle = undefined
+}
+if (typeof window.requestIdleCallback === 'function') {
+  prefetchIdleHandle = window.requestIdleCallback(prefetchServices, { timeout: 3000 })
+} else {
+  prefetchIdleHandle = window.setTimeout(prefetchServices, 2500)
+}
+onBeforeUnmount(cancelServicesPrefetch)
 const selectedTopic = ref<DirectoryTopicId | 'all'>('all')
 const layout = useDirectoryLayoutStore()
 const opening = useLinkOpeningStore()
+const userStore = useUserInfoStore()
 const editingLayout = ref(false)
 const sorting = ref(false)
 const layoutMessage = ref('')
@@ -90,15 +100,28 @@ function syncMotion(event: MediaQueryListEvent) {
 motionQuery.addEventListener('change', syncMotion)
 onBeforeUnmount(() => motionQuery.removeEventListener('change', syncMotion))
 const siteQuery = ref('')
-const directorySearch = ref<HTMLInputElement>()
+const searchDialogOpen = ref(false)
+const directorySearchTrigger = ref<HTMLButtonElement>()
 const searchShortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ ⇧ K' : 'Ctrl Shift K'
+function openSiteSearchDialog() {
+  if (sorting.value) return
+  cancelCategoryAnimation()
+  heatVersion.value++
+  searchDialogOpen.value = true
+}
+function closeSiteSearchDialog() {
+  searchDialogOpen.value = false
+  void nextTick(() => {
+    directorySearchTrigger.value?.focus({ preventScroll: true })
+  })
+}
 function focusDirectorySearch(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.isComposing ||
     event.keyCode === 229 ||
     sorting.value ||
-    document.querySelector('dialog[open]') ||
+    (document.querySelector('dialog[open]') && !searchDialogOpen.value) ||
     event.altKey ||
     !event.shiftKey ||
     !(event.ctrlKey || event.metaKey) ||
@@ -107,17 +130,14 @@ function focusDirectorySearch(event: KeyboardEvent) {
     return
   }
   event.preventDefault()
-  directorySearch.value?.focus()
-  directorySearch.value?.select()
+  openSiteSearchDialog()
 }
-function clearSearchWithEscape(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return
-  event.preventDefault()
-  event.stopPropagation()
-  clearSiteQuery()
-}
+onMounted(() => window.addEventListener('keydown', focusDirectorySearch))
 onActivated(() => window.addEventListener('keydown', focusDirectorySearch))
-onDeactivated(() => window.removeEventListener('keydown', focusDirectorySearch))
+onDeactivated(() => {
+  window.removeEventListener('keydown', focusDirectorySearch)
+  searchDialogOpen.value = false
+})
 onBeforeUnmount(() => window.removeEventListener('keydown', focusDirectorySearch))
 const previewCount = 6
 const detailDialog = ref<HTMLDialogElement>()
@@ -133,22 +153,16 @@ const { update: updatePanels, cancel: cancelCategoryAnimation } = usePanelMotion
   categoryGrid,
   '.category-panel'
 )
-const normalizedQuery = computed(() => siteQuery.value.trim().toLocaleLowerCase())
 const siteCount = directory.reduce((count, category) => count + category.sites.length, 0)
+const orderedAllCategories = computed(() =>
+  layout.orderedCategories.map((category) => ({
+    ...category,
+    sites: layout.orderSites(category.id, category.sites)
+  }))
+)
 const visibleCategories = computed(() =>
-  layout.orderedCategories
+  orderedAllCategories.value
     .filter((category) => selectedTopic.value === 'all' || category.topic === selectedTopic.value)
-    .map((category) => ({
-      ...category,
-      sites: layout.orderSites(
-        category.id,
-        category.sites.filter((site) =>
-          `${site.name} ${site.description} ${site.url}`
-            .toLocaleLowerCase()
-            .includes(normalizedQuery.value)
-        )
-      )
-    }))
     .filter((category) => category.sites.length)
 )
 const visibleSiteCount = computed(() =>
@@ -164,12 +178,6 @@ function resetFilters() {
   cancelCategoryAnimation()
   selectedTopic.value = 'all'
   siteQuery.value = ''
-  directorySearch.value?.focus()
-}
-function clearSiteQuery() {
-  siteQuery.value = ''
-  cancelCategoryAnimation()
-  directorySearch.value?.focus()
 }
 const topics = directoryTopics.map((topic) => ({
   ...topic,
@@ -301,9 +309,9 @@ const categoryIcons = {
 }
 
 // 常用入口：按本地使用热度（时间衰减）跨分类取 Top N；热度不足时回退到静态精选。
-const SITE_HEAT_KEY = 'chery-usage-sites'
 const featuredCount = featuredSites.length
 const allSites = directory.flatMap((category) => category.sites)
+const heatVersion = ref(0)
 function computeFeaturedSites(): DirectorySite[] {
   const heat = readHeat(SITE_HEAT_KEY)
   if (maxHeat(heat) < MIN_ACTIVE_SCORE) return featuredSites
@@ -313,17 +321,37 @@ function computeFeaturedSites(): DirectorySite[] {
 const personalizedFeatured = ref<DirectorySite[]>(computeFeaturedSites())
 // 页面被 KeepAlive 缓存，切回页签时按最新热度刷新；交互过程中不即时跳动。
 onActivated(() => {
+  heatVersion.value++
   personalizedFeatured.value = computeFeaturedSites()
 })
 function recordVisit(url: string) {
   writeHeat(SITE_HEAT_KEY, recordHeat(readHeat(SITE_HEAT_KEY), url))
+  heatVersion.value++
+}
+const allSearchItems = computed(() =>
+  buildSiteSearchItems({
+    categories: orderedAllCategories.value,
+    isLoggedIn: userStore.isLoggedIn
+  })
+)
+const rankedSearchResults = computed(() => {
+  void heatVersion.value
+  const heat = readHeat(SITE_HEAT_KEY)
+  const scores: Record<string, number> = {}
+  for (const key of Object.keys(heat)) {
+    scores[key] = heatScore(heat, key)
+  }
+  return rankSiteSearchItems(allSearchItems.value, siteQuery.value, scores)
+})
+function handleSelectSearchItem(item: SiteSearchItem) {
+  recordVisit(item.url)
 }
 const entranceRoot = ref<HTMLElement>()
 const { running: pageMotion } = useAmbientFocus(
   entranceRoot,
   () =>
     `${visibleCategories.value.map((category) => category.id).join('|')}/${personalizedFeatured.value.map((site) => site.url).join('|')}`,
-  () => editingLayout.value || sorting.value || !!normalizedQuery.value
+  () => editingLayout.value || sorting.value || searchDialogOpen.value
 )
 </script>
 
@@ -353,9 +381,13 @@ const { running: pageMotion } = useAmbientFocus(
         </button>
       </div>
       <nav class="portal-links" aria-label="应用快捷入口">
-        <RouterLink to="/main/services" @pointerenter="prefetchServices" @focus="prefetchServices"
+        <RouterLink
+          to="/main/services"
+          @pointerenter="prefetchServices"
+          @focus="prefetchServices"
           ><Collection aria-hidden="true" />个人服务<ArrowRight aria-hidden="true"
         /></RouterLink>
+        <RouterLink :to="{ name: 'desktop' }">SSH 桌面<ArrowRight aria-hidden="true" /></RouterLink>
         <RouterLink to="/main/mqtt"
           ><Connection aria-hidden="true" />MQTT<ArrowRight aria-hidden="true"
         /></RouterLink>
@@ -391,30 +423,23 @@ const { running: pageMotion } = useAmbientFocus(
         >
           <Setting aria-hidden="true" />{{ editingLayout ? '完成调整' : '调整布局' }}
         </button>
-        <div class="directory-search">
+        <button
+          ref="directorySearchTrigger"
+          type="button"
+          class="directory-search directory-search-trigger"
+          :disabled="sorting"
+          aria-haspopup="dialog"
+          :aria-expanded="searchDialogOpen"
+          aria-label="打开站点与服务搜索弹窗"
+          aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
+          @click="openSiteSearchDialog"
+        >
           <Search aria-hidden="true" />
-          <input
-            ref="directorySearch"
-            :disabled="sorting"
-            v-model="siteQuery"
-            type="search"
-            aria-label="筛选本站收录的网站"
-            aria-keyshortcuts="Control+Shift+K Meta+Shift+K Escape"
-            placeholder="查找站点、内容或网址…"
-            @input="cancelCategoryAnimation"
-            @keydown.esc="clearSearchWithEscape"
-          />
+          <span class="directory-search-placeholder">
+            {{ siteQuery.trim() ? `正在搜索：${siteQuery}` : '查找站点、拼音或服务…' }}
+          </span>
           <kbd class="shortcut-key" aria-hidden="true">{{ searchShortcutLabel }}</kbd>
-          <button
-            v-if="siteQuery"
-            type="button"
-            class="search-clear"
-            aria-label="清空站点筛选（Esc）"
-            @click="clearSiteQuery"
-          >
-            <Close aria-hidden="true" /><kbd class="shortcut-key" aria-hidden="true">Esc</kbd>
-          </button>
-        </div>
+        </button>
       </div>
       <div class="directory-layout">
         <aside class="directory-toolbar">
@@ -633,6 +658,15 @@ const { running: pageMotion } = useAmbientFocus(
         </div>
       </template>
     </dialog>
+    <SiteSearchDialog
+      v-model="siteQuery"
+      :open="searchDialogOpen"
+      :items="allSearchItems"
+      :results="rankedSearchResults"
+      :shortcut-label="searchShortcutLabel"
+      @close="closeSiteSearchDialog"
+      @select="handleSelectSearchItem"
+    />
     <footer class="entrance-footer">
       <span>{{ visibleCategories.length }} 个区块 · {{ visibleSiteCount }} 个站点</span>
       <span class="entrance-footer-meta">
@@ -785,8 +819,13 @@ h1 {
   border: 1px solid var(--color-border);
   border-radius: 3px;
   background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
 }
-.directory-search:focus-within {
+.directory-search:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
 }
@@ -796,34 +835,13 @@ h1 {
   flex-shrink: 0;
   color: var(--color-text-secondary);
 }
-.directory-search input {
-  width: 100%;
+.directory-search-placeholder {
+  flex: 1;
   min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: 12px;
-}
-.directory-search input::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-muted);
-}
-.directory-search button {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-  border: 0;
-  border-radius: 2px;
-  color: var(--color-text);
-  background: var(--color-background-soft);
-  cursor: pointer;
-}
-.directory-search button svg {
-  width: 12px;
-  height: 12px;
 }
 .shortcut-key {
   flex: 0 0 auto;
@@ -835,12 +853,6 @@ h1 {
     10px/18px ui-monospace,
     monospace;
   white-space: nowrap;
-}
-.directory-search .search-clear {
-  display: flex;
-  gap: 3px;
-  width: auto;
-  padding: 0 3px;
 }
 .directory-toolbar {
   display: flex;
