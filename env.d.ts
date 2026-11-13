@@ -12,3 +12,4 @@ interface Window {
 }
 
 declare const __APP_VERSION__: string
+declare const __DESKTOP_LOCAL_CONFIG__: import('./src/api/desktopBridge').LocalBridgeConfig | null
