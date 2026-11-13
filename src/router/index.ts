@@ -8,6 +8,7 @@ import main from './main'
 import practice from './practice'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
+import { servicesSessionGuard } from './services-session'
 
 export let router: Router
 function createRouterIns() {
@@ -28,10 +29,13 @@ function createRouterIns() {
       },
       {
         path: '/layer',
+        name: 'site-layer',
+        meta: { siteFramework: true },
         component: Layer,
         children: [
           {
             path: 'blank',
+            name: 'site-tabs',
             components: {
               default: TabManage,
               nav: Nav,
@@ -52,6 +56,7 @@ function createRouterIns() {
       }
     }
     if (typeof to.name === 'string') {
+      if (to.name === 'desktop-session') document.title = 'SSH 桌面 - 無良小萬'
       const nav = name2Nav[to.name]
       if (nav) {
         document.title = `${nav.label} - 無良小萬`
@@ -59,6 +64,7 @@ function createRouterIns() {
     }
     return
   })
+  router.beforeEach(servicesSessionGuard)
 
   router.afterEach(() => {
     npClose()

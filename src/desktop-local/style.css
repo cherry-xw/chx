@@ -1,0 +1,14 @@
+.local-desktop-app { min-height:100dvh; color:var(--color-text); background:var(--color-background); --desktop-surface:var(--color-surface); --desktop-text-primary:var(--color-text); --desktop-border:var(--color-border); --desktop-accent:var(--color-accent); --desktop-titlebar-bg:var(--color-panel-header); --desktop-titlebar-active-bg:var(--color-accent-soft); --desktop-chrome:var(--color-surface); }
+.local-controls :is(button,input,select) { font:inherit; }
+.local-controls :is(button,input,select,a,summary):focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; }
+.local-controls button { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-height:28px; padding:4px 8px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface); color:var(--color-text); cursor:pointer; }
+.local-controls button.primary { background:var(--color-accent); color:var(--color-on-accent); border-color:var(--color-accent); }
+.local-controls button:disabled { cursor:not-allowed; background:var(--color-background-soft); color:var(--color-text-muted); }
+.local-controls :is(input,select) { width:100%; min-width:0; min-height:32px; padding:4px 8px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-background); color:var(--color-text); }
+.local-controls label { display:grid; gap:4px; }
+.local-controls .checkbox-label { display:flex; align-items:center; gap:8px; min-height:28px; }.local-controls input[type=checkbox] { width:16px; min-height:16px; height:16px; flex:none; accent-color:var(--color-accent); }
+.local-controls input[aria-invalid=true] { border-color:var(--color-state-danger-fg); outline:1px solid var(--color-state-danger-fg); }
+.local-controls .field-error { color:var(--color-state-danger-fg); }.local-controls :is(h1,h2,h3) { color:var(--color-heading); }.local-controls h2 { font-size:14px; }.local-controls h3 { font-size:13px; }
+.local-controls :is(a,summary) { color:var(--color-accent); }.local-controls summary { cursor:pointer; padding:4px 0; }.local-controls .feedback,.local-desktop-app>.feedback { padding:12px; margin:8px 0; border:1px solid var(--color-border); background:var(--color-surface); border-radius:4px; overflow-wrap:anywhere; }.local-controls .danger,.local-desktop-app>.danger { color:var(--color-state-danger-fg); border-color:var(--color-state-danger-fg); }
+.chery-desktop-message-modal { z-index:30000 !important; }
+@media(pointer:coarse) { .local-controls :is(button,select,summary,input:not([type=checkbox])),.local-controls .checkbox-label { min-height:44px; }.local-controls :is(input:not([type=checkbox]),select) { font-size:16px; } }

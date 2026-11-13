@@ -7,6 +7,16 @@ const mainRouterConfig: Readonly<RouteRecordRaw> = {
   redirect: '/main/entrance',
   children: [
     {
+      path: '/desktop',
+      name: 'desktop-root',
+      meta: { tabName: 'desktop' },
+      component: () => import('@/pages/desktop/layout.vue'),
+      children: [
+        { path: '', name: 'desktop', component: () => import('@/pages/desktop/connections.vue') },
+        { path: 'session', name: 'desktop-session', meta: { desktopMode: true }, component: () => import('@/pages/desktop/index.vue') }
+      ]
+    },
+    {
       path: 'services',
       name: 'services',
       component: () => import('@/pages/main/services/index.vue')
