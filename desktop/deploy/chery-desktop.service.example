@@ -1,0 +1,27 @@
+[Unit]
+Description=Chery SSH Desktop (single process)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chery-desktop
+Group=chery-desktop
+WorkingDirectory=/opt/chery/backend
+EnvironmentFile=/etc/chery/desktop.env
+ExecStart=/usr/bin/node /opt/chery/backend/desktop/bin/www.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+StateDirectory=chery-desktop
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/chery-desktop
+InaccessiblePaths=-/var/lib/chery-auth -/etc/chery/site.env
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,33 @@
+{
+  "targetOs": "ubuntu",
+  "supportedVersionPrefix": "24.",
+  "installPath": "/usr/lib/chery-desktop/helper/desktop-helper",
+  "helperSource": "../helper/desktop_helper.py",
+  "owner": "root:root",
+  "mode": "0755",
+  "capabilities": {
+    "base": {
+      "packages": ["openssh-server", "python3"],
+      "services": ["ssh"]
+    },
+    "dbus": {
+      "packages": ["python3-dbus", "python3-gi", "gir1.2-glib-2.0"],
+      "services": ["dbus"]
+    },
+    "network": {
+      "packages": ["network-manager"],
+      "services": ["NetworkManager"],
+      "notes": "Requires target Wi-Fi interface managed by NetworkManager and polkit permission for checkpoint/connect."
+    },
+    "bluetooth": {
+      "packages": ["bluez"],
+      "services": ["bluetooth"],
+      "notes": "Requires BlueZ system D-Bus access for the SSH user."
+    },
+    "audio": {
+      "packages": ["pipewire", "wireplumber", "pipewire-pulse"],
+      "userServices": ["pipewire.service", "wireplumber.service"],
+      "notes": "Requires /run/user/<uid>/pipewire-0 socket and wpctl/pw-dump."
+    }
+  }
+}

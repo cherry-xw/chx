@@ -1,0 +1,11 @@
+[Unit]
+Description=Chery desktop UID-only public egress boundary
+Before=chery-desktop.service
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Deliberately no RemainAfterExit: re-apply atomically before every desktop start.
+EnvironmentFile=/etc/chery/desktop.env
+ExecStart=/usr/local/lib/chery-node22/bin/node /var/www/chery-backend/desktop/deploy/public-egress.js --apply
