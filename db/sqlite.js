@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 
 const INITIAL_MIGRATION_VERSION = '001_init_multi_user_auth';
 const INVITE_AND_SETTINGS_MIGRATION_VERSION = '002_invite_codes_and_settings';
+const AUTH_SESSIONS_MIGRATION_VERSION = '003_auth_sessions_for_desktop';
 
 function initSchema(db) {
   db.exec(`
@@ -17,7 +18,7 @@ function initSchema(db) {
     'SELECT version FROM schema_migrations WHERE version = ?'
   );
   const insertMigrationStmt = db.prepare(
-    'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)'
+    'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)'
   );
 
   if (!selectMigrationStmt.get(INITIAL_MIGRATION_VERSION)) {
@@ -125,6 +126,40 @@ function initSchema(db) {
     });
 
     runSecondMigration();
+  }
+
+  if (!selectMigrationStmt.get(AUTH_SESSIONS_MIGRATION_VERSION)) {
+    const runThirdMigration = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS auth_sessions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          revoked_at INTEGER,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
+      `);
+
+      const columns = db.prepare('PRAGMA table_info(refresh_tokens)').all();
+      const hasSessionId = columns.some((col) => col.name === 'session_id');
+      if (!hasSessionId) {
+        db.exec(`
+          ALTER TABLE refresh_tokens
+          ADD COLUMN session_id TEXT REFERENCES auth_sessions(id) ON DELETE CASCADE;
+        `);
+      }
+
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session_id ON refresh_tokens(session_id);
+      `);
+
+      insertMigrationStmt.run(AUTH_SESSIONS_MIGRATION_VERSION, new Date().toISOString());
+    });
+
+    runThirdMigration();
   }
 }
 

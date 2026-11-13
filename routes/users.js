@@ -103,7 +103,15 @@ function createAuthRouter({ config, authRepo, tokenService, oidcService }) {
         data: null
       });
     }
+    if (payload.sid && !authRepo.isAuthSessionActive(payload.sid, user.id)) {
+      return res.status(401).json({
+        status: false,
+        msg: '登录会话已退出或已过期',
+        data: null
+      });
+    }
     req.user = authRepo.toPublicUser(user);
+    req.authSessionId = payload.sid || null;
     next();
   }
 
@@ -288,11 +296,15 @@ function createAuthRouter({ config, authRepo, tokenService, oidcService }) {
     const rawRefresh =
       req.body?.refreshToken || req.headers['x-refresh-token'] || req.headers.authorization;
     const refreshPayload = tokenService.verifyRefreshToken(rawRefresh);
-    if (refreshPayload?.jti) {
+    if (refreshPayload?.sid) {
+      authRepo.revokeAuthSession(refreshPayload.sid);
+    } else if (refreshPayload?.jti) {
       authRepo.revokeRefreshToken(refreshPayload.jti);
     } else {
       const accessPayload = tokenService.verifyAccessToken(req.headers.authorization);
-      if (accessPayload?.id) {
+      if (accessPayload?.sid) {
+        authRepo.revokeAuthSession(accessPayload.sid);
+      } else if (accessPayload?.id) {
         authRepo.revokeAllUserRefreshTokens(accessPayload.id);
       }
     }
@@ -301,6 +313,70 @@ function createAuthRouter({ config, authRepo, tokenService, oidcService }) {
       msg: '登出成功',
       data: null
     });
+  });
+
+  router.post('/internal/desktop-auth/introspect', (req, res) => {
+    const configuredSecret = String(config.desktopInternalSecret || '').trim();
+    if (!configuredSecret) {
+      return res.status(503).json({
+        status: false,
+        msg: '桌面内部认证未配置',
+        data: { code: 'AUTH_SERVICE_UNAVAILABLE', retryable: false }
+      });
+    }
+
+    const incomingSecret = String(req.headers['x-desktop-service-key'] || '').trim();
+    const crypto = require('crypto');
+    const aBuf = Buffer.from(configuredSecret);
+    const bBuf = Buffer.from(incomingSecret);
+    if (aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
+      return res.status(403).json({
+        status: false,
+        msg: '内部服务密钥无效',
+        data: { code: 'INVALID_SERVICE_KEY', retryable: false }
+      });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    for (const key of Object.keys(body)) {
+      if (key !== 'expectedSessionId') {
+        return res.status(400).json({
+          status: false,
+          msg: `不支持的字段: ${key}`,
+          data: { code: 'INVALID_INPUT', retryable: false }
+        });
+      }
+    }
+
+    const expectedSessionId =
+      typeof body.expectedSessionId === 'string' && body.expectedSessionId.trim()
+        ? body.expectedSessionId.trim()
+        : null;
+
+    try {
+      const result = tokenService.introspectDesktopToken(
+        req.headers.authorization,
+        expectedSessionId
+      );
+      if (!result.ok) {
+        return res.status(result.status || 401).json({
+          status: false,
+          msg: result.msg,
+          data: { code: result.code, retryable: result.code === 'SESSION_UPGRADE_REQUIRED' }
+        });
+      }
+      return res.json({
+        status: true,
+        msg: 'ok',
+        data: result.data
+      });
+    } catch {
+      return res.status(503).json({
+        status: false,
+        msg: '认证核验服务内部错误',
+        data: { code: 'AUTH_SERVICE_UNAVAILABLE', retryable: true }
+      });
+    }
   });
 
   router.get('/auth/pocket-id/config', (req, res) => {

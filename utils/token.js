@@ -18,41 +18,53 @@ function createTokenService({ config, authRepo }) {
     refreshTokenTtl
   } = config;
 
-  function issueAccessToken(user) {
-    const token = jwt.sign(
-      {
-        id: user.id,
-        username: user.username || user.name,
-        name: user.name,
-        type: 'access'
-      },
-      accessTokenSecret,
-      { expiresIn: accessTokenTtl }
-    );
+  function issueAccessToken(user, sid) {
+    const payload = {
+      id: user.id,
+      username: user.username || user.name,
+      name: user.name,
+      type: 'access'
+    };
+    if (sid) {
+      payload.sid = sid;
+    }
+    const token = jwt.sign(payload, accessTokenSecret, { expiresIn: accessTokenTtl });
     return `Bearer ${token}`;
   }
 
-  function issueTokenPair(user) {
-    const accessToken = issueAccessToken(user);
-    const jti = nanoid(24);
-    const refreshJwt = jwt.sign(
-      {
-        id: user.id,
-        jti,
-        type: 'refresh'
-      },
-      refreshTokenSecret,
-      { expiresIn: refreshTokenTtl }
-    );
+  function issueTokenPair(user, existingSessionId = null) {
     const expiresAt = Date.now() + refreshTokenTtl * 1000;
+    let sid = existingSessionId;
+    if (!sid && typeof authRepo.createAuthSession === 'function') {
+      const session = authRepo.createAuthSession({
+        userId: user.id,
+        expiresAt
+      });
+      sid = session?.id || nanoid(24);
+    }
+    const accessToken = issueAccessToken(user, sid);
+    const jti = nanoid(24);
+    const refreshPayload = {
+      id: user.id,
+      jti,
+      type: 'refresh'
+    };
+    if (sid) {
+      refreshPayload.sid = sid;
+    }
+    const refreshJwt = jwt.sign(refreshPayload, refreshTokenSecret, {
+      expiresIn: refreshTokenTtl
+    });
     authRepo.saveRefreshToken({
       jti,
       userId: user.id,
+      sessionId: sid,
       expiresAt
     });
     return {
       accessToken,
-      refreshToken: `Bearer ${refreshJwt}`
+      refreshToken: `Bearer ${refreshJwt}`,
+      siteSessionId: sid
     };
   }
 
@@ -99,6 +111,7 @@ function createTokenService({ config, authRepo }) {
       oldJti: payload.jti,
       newJti,
       userId: user.id,
+      expectedSessionId: payload.sid || null,
       expiresAt
     });
 
@@ -106,21 +119,97 @@ function createTokenService({ config, authRepo }) {
       return null;
     }
 
-    const accessToken = issueAccessToken(user);
-    const refreshJwt = jwt.sign(
-      {
-        id: user.id,
-        jti: newJti,
-        type: 'refresh'
-      },
-      refreshTokenSecret,
-      { expiresIn: refreshTokenTtl }
-    );
+    const sid = typeof rotated === 'object' ? rotated.sessionId : payload.sid || null;
+    const accessToken = issueAccessToken(user, sid);
+    const refreshPayload = {
+      id: user.id,
+      jti: newJti,
+      type: 'refresh'
+    };
+    if (sid) {
+      refreshPayload.sid = sid;
+    }
+    const refreshJwt = jwt.sign(refreshPayload, refreshTokenSecret, {
+      expiresIn: refreshTokenTtl
+    });
 
     return {
       accessToken,
       refreshToken: `Bearer ${refreshJwt}`,
+      siteSessionId: sid,
       user: authRepo.toPublicUser(user)
+    };
+  }
+
+  function introspectDesktopToken(rawAccessHeader, expectedSessionId = null) {
+    const payload = verifyAccessToken(rawAccessHeader);
+    if (!payload) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'AUTH_EXPIRED',
+        msg: '当前未登录或登录状态已过期'
+      };
+    }
+
+    const user = authRepo.findUserById(payload.id);
+    if (!user || user.state !== 1) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'USER_DISABLED',
+        msg: '用户不存在或已被禁用'
+      };
+    }
+
+    if (!payload.sid) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'SESSION_UPGRADE_REQUIRED',
+        msg: '当前登录会话需升级后访问桌面'
+      };
+    }
+
+    const now = Date.now();
+    const session = authRepo.getAuthSession(payload.sid);
+    if (!session || session.user_id !== user.id) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'SESSION_INVALID',
+        msg: '登录会话不存在或归属不匹配'
+      };
+    }
+
+    if (session.revoked_at !== null || session.expires_at <= now) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'SESSION_REVOKED',
+        msg: '登录会话已退出或已过期'
+      };
+    }
+
+    if (expectedSessionId && expectedSessionId !== session.id) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'SESSION_MISMATCH',
+        msg: '登录会话已切换，不能复用当前桌面'
+      };
+    }
+
+    const accessExpiresAt = payload.exp ? payload.exp * 1000 : now + accessTokenTtl * 1000;
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        userId: user.id,
+        siteSessionId: session.id,
+        accessExpiresAt,
+        sessionExpiresAt: session.expires_at
+      }
     };
   }
 
@@ -129,7 +218,8 @@ function createTokenService({ config, authRepo }) {
     issueTokenPair,
     verifyAccessToken,
     verifyRefreshToken,
-    rotateTokenPair
+    rotateTokenPair,
+    introspectDesktopToken
   };
 }
 

@@ -81,9 +81,32 @@ function createAuthRepository(db) {
     WHERE id = @id
   `);
 
+  const insertAuthSessionStmt = db.prepare(`
+    INSERT INTO auth_sessions (id, user_id, created_at, expires_at, revoked_at)
+    VALUES (@id, @user_id, @created_at, @expires_at, NULL)
+  `);
+  const selectAuthSessionStmt = db.prepare(`
+    SELECT * FROM auth_sessions WHERE id = ?
+  `);
+  const updateAuthSessionExpiresStmt = db.prepare(`
+    UPDATE auth_sessions
+    SET expires_at = @expires_at
+    WHERE id = @id AND revoked_at IS NULL
+  `);
+  const revokeAuthSessionStmt = db.prepare(`
+    UPDATE auth_sessions
+    SET revoked_at = @revoked_at
+    WHERE id = @id AND revoked_at IS NULL
+  `);
+  const revokeUserAuthSessionsStmt = db.prepare(`
+    UPDATE auth_sessions
+    SET revoked_at = ?
+    WHERE user_id = ? AND revoked_at IS NULL
+  `);
+
   const insertRefreshTokenStmt = db.prepare(`
-    INSERT INTO refresh_tokens (jti, user_id, expires_at, revoked_at, replaced_by_jti, created_at)
-    VALUES (@jti, @user_id, @expires_at, NULL, NULL, @created_at)
+    INSERT INTO refresh_tokens (jti, user_id, session_id, expires_at, revoked_at, replaced_by_jti, created_at)
+    VALUES (@jti, @user_id, @session_id, @expires_at, NULL, NULL, @created_at)
   `);
   const selectRefreshTokenStmt = db.prepare(`
     SELECT * FROM refresh_tokens WHERE jti = ?
@@ -94,10 +117,21 @@ function createAuthRepository(db) {
         replaced_by_jti = COALESCE(@replaced_by_jti, replaced_by_jti)
     WHERE jti = @jti AND revoked_at IS NULL
   `);
+  const revokeSessionRefreshTokensStmt = db.prepare(`
+    UPDATE refresh_tokens
+    SET revoked_at = @revoked_at
+    WHERE session_id = @session_id AND revoked_at IS NULL
+  `);
   const revokeUserRefreshTokensStmt = db.prepare(`
     UPDATE refresh_tokens
     SET revoked_at = ?
     WHERE user_id = ? AND revoked_at IS NULL
+  `);
+  const updateUserStateStmt = db.prepare(`
+    UPDATE users
+    SET state = @state,
+        updated_at = @updated_at
+    WHERE id = @id
   `);
 
   const insertOidcTxStmt = db.prepare(`
@@ -436,27 +470,105 @@ function createAuthRepository(db) {
     };
   });
 
-  const rotateRefreshTokenTx = db.transaction(({ oldJti, newJti, userId, expiresAt }) => {
+  const rotateRefreshTokenTx = db.transaction(
+    ({ oldJti, newJti, userId, expectedSessionId = null, expiresAt }) => {
+      const now = Date.now();
+      const row = selectRefreshTokenStmt.get(oldJti);
+      if (!row || row.user_id !== userId || row.revoked_at !== null || row.expires_at <= now) {
+        return null;
+      }
+
+      let sessionId = row.session_id || null;
+      if (expectedSessionId && sessionId && expectedSessionId !== sessionId) {
+        return null;
+      }
+      if (expectedSessionId && !sessionId) {
+        return null;
+      }
+
+      if (sessionId) {
+        const session = selectAuthSessionStmt.get(sessionId);
+        if (
+          !session ||
+          session.user_id !== userId ||
+          session.revoked_at !== null ||
+          session.expires_at <= now
+        ) {
+          return null;
+        }
+      }
+
+      const info = revokeRefreshTokenStmt.run({
+        jti: oldJti,
+        revoked_at: now,
+        replaced_by_jti: newJti
+      });
+      if (info.changes !== 1) {
+        return null;
+      }
+
+      if (!sessionId) {
+        sessionId = nanoid(24);
+        insertAuthSessionStmt.run({
+          id: sessionId,
+          user_id: userId,
+          created_at: now,
+          expires_at: expiresAt
+        });
+      } else {
+        updateAuthSessionExpiresStmt.run({
+          id: sessionId,
+          expires_at: expiresAt
+        });
+      }
+
+      insertRefreshTokenStmt.run({
+        jti: newJti,
+        user_id: userId,
+        session_id: sessionId,
+        expires_at: expiresAt,
+        created_at: now
+      });
+
+      return {
+        sessionId,
+        sessionExpiresAt: expiresAt
+      };
+    }
+  );
+
+  const revokeAuthSessionTx = db.transaction((sessionId) => {
+    if (!sessionId) return false;
     const now = Date.now();
-    const row = selectRefreshTokenStmt.get(oldJti);
-    if (!row || row.user_id !== userId || row.revoked_at !== null || row.expires_at <= now) {
-      return false;
-    }
-    const info = revokeRefreshTokenStmt.run({
-      jti: oldJti,
-      revoked_at: now,
-      replaced_by_jti: newJti
+    const sessionInfo = revokeAuthSessionStmt.run({
+      id: sessionId,
+      revoked_at: now
     });
-    if (info.changes !== 1) {
-      return false;
-    }
-    insertRefreshTokenStmt.run({
-      jti: newJti,
-      user_id: userId,
-      expires_at: expiresAt,
-      created_at: now
+    const tokenInfo = revokeSessionRefreshTokensStmt.run({
+      session_id: sessionId,
+      revoked_at: now
     });
-    return true;
+    return sessionInfo.changes > 0 || tokenInfo.changes > 0;
+  });
+
+  const revokeUserSessionsAndTokensTx = db.transaction((userId) => {
+    if (!userId) return;
+    const now = Date.now();
+    revokeUserAuthSessionsStmt.run(now, userId);
+    revokeUserRefreshTokensStmt.run(now, userId);
+  });
+
+  const setUserStateTx = db.transaction(({ userId, state }) => {
+    const nowIso = new Date().toISOString();
+    const info = updateUserStateStmt.run({
+      id: userId,
+      state,
+      updated_at: nowIso
+    });
+    if (state !== 1) {
+      revokeUserSessionsAndTokensTx(userId);
+    }
+    return info.changes > 0;
   });
 
   const consumeExchangeCodeTx = db.transaction((code) => {
@@ -550,10 +662,42 @@ function createAuthRepository(db) {
       });
       return this.getPocketIdSettings();
     },
-    saveRefreshToken({ jti, userId, expiresAt }) {
+    createAuthSession({ id = nanoid(24), userId, expiresAt }) {
+      const now = Date.now();
+      insertAuthSessionStmt.run({
+        id,
+        user_id: userId,
+        created_at: now,
+        expires_at: expiresAt
+      });
+      return selectAuthSessionStmt.get(id) || null;
+    },
+    getAuthSession(sessionId) {
+      if (!sessionId) return null;
+      return selectAuthSessionStmt.get(sessionId) || null;
+    },
+    isAuthSessionActive(sessionId, userId = null, now = Date.now()) {
+      if (!sessionId) return false;
+      const row = selectAuthSessionStmt.get(sessionId);
+      if (!row || row.revoked_at !== null || row.expires_at <= now) {
+        return false;
+      }
+      if (userId && row.user_id !== userId) {
+        return false;
+      }
+      return true;
+    },
+    revokeAuthSession(sessionId) {
+      return revokeAuthSessionTx(sessionId);
+    },
+    setUserState({ userId, state }) {
+      return setUserStateTx({ userId, state });
+    },
+    saveRefreshToken({ jti, userId, sessionId = null, expiresAt }) {
       insertRefreshTokenStmt.run({
         jti,
         user_id: userId,
+        session_id: sessionId,
         expires_at: expiresAt,
         created_at: Date.now()
       });
@@ -565,6 +709,10 @@ function createAuthRepository(db) {
       return rotateRefreshTokenTx(params);
     },
     revokeRefreshToken(jti) {
+      const row = selectRefreshTokenStmt.get(jti);
+      if (row?.session_id) {
+        return revokeAuthSessionTx(row.session_id);
+      }
       const info = revokeRefreshTokenStmt.run({
         jti,
         revoked_at: Date.now(),
@@ -573,7 +721,7 @@ function createAuthRepository(db) {
       return info.changes > 0;
     },
     revokeAllUserRefreshTokens(userId) {
-      revokeUserRefreshTokensStmt.run(Date.now(), userId);
+      revokeUserSessionsAndTokensTx(userId);
     },
     createOidcTransaction({ state, nonce, codeVerifier, returnTo, ttlMs = 10 * 60 * 1000 }) {
       const now = Date.now();

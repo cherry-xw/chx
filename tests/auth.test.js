@@ -597,3 +597,185 @@ test('accessToken 过期返回 401 时，通过 refreshToken 无感刷新并重�
   assert.equal(finalRes.json.status, true);
   assert.equal(finalRes.json.data.name, 'chery');
 });
+
+test('V-AUTH: 站点会话 sid 签发、同 sid 轮换、旧无 sid Token 平滑升级、退出撤销与内部核验接口', async () => {
+  const jwt = require('jsonwebtoken');
+  const app = createApp({
+    enableLogger: false,
+    config: {
+      sqlitePath: ':memory:',
+      accessTokenSecret: 'test-access-secret',
+      refreshTokenSecret: 'test-refresh-secret',
+      accessTokenTtl: 600,
+      refreshTokenTtl: 3600,
+      desktopInternalSecret: 'internal-secret-key-01'
+    }
+  });
+
+  // 1. 注册管理员并检查签发的 sid
+  const code = await invokeApp(app, { method: 'GET', url: '/api/verifycode' });
+  const reg = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/regist',
+    body: {
+      username: aesEncrypt('chery', code.json.data.value),
+      password: aesEncrypt('secret123', code.json.data.value),
+      verifyCodeKey: code.json.data.key,
+      name: 'chery'
+    }
+  });
+  assert.equal(reg.json.status, true);
+  const access1 = reg.json.data.accessToken;
+  const refresh1 = reg.json.data.refreshToken;
+  const payloadA1 = app.locals.tokenService.verifyAccessToken(access1);
+  const payloadR1 = app.locals.tokenService.verifyRefreshToken(refresh1);
+  assert.ok(payloadA1.sid);
+  assert.equal(payloadA1.sid, payloadR1.sid);
+
+  // 2. 内部核验接口校验：错误密钥 403，正确密钥 200
+  const badKeyRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: access1,
+      'X-Desktop-Service-Key': 'wrong-key'
+    },
+    body: {}
+  });
+  assert.equal(badKeyRes.status, 403);
+  assert.equal(badKeyRes.json.data.code, 'INVALID_SERVICE_KEY');
+
+  const okIntrospect = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: access1,
+      'X-Desktop-Service-Key': 'internal-secret-key-01'
+    },
+    body: { expectedSessionId: payloadA1.sid }
+  });
+  assert.equal(okIntrospect.status, 200);
+  assert.equal(okIntrospect.json.status, true);
+  assert.equal(okIntrospect.json.data.userId, reg.json.data.user.id);
+  assert.equal(okIntrospect.json.data.siteSessionId, payloadA1.sid);
+
+  // 3. 刷新轮换保持同一 sid，旧 refresh1 立即失效
+  const rotatedRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/refreshToken',
+    headers: { Authorization: refresh1 }
+  });
+  assert.equal(rotatedRes.status, 200);
+  const access2 = rotatedRes.json.data.accessToken;
+  const refresh2 = rotatedRes.json.data.refreshToken;
+  const payloadA2 = app.locals.tokenService.verifyAccessToken(access2);
+  const payloadR2 = app.locals.tokenService.verifyRefreshToken(refresh2);
+  assert.equal(payloadA2.sid, payloadA1.sid);
+  assert.equal(payloadR2.sid, payloadA1.sid);
+  assert.notEqual(payloadR2.jti, payloadR1.jti);
+
+  const reuseOldRefresh = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/refreshToken',
+    headers: { Authorization: refresh1 }
+  });
+  assert.equal(reuseOldRefresh.status, 401);
+
+  // 4. 旧无 sid 的 Access Token 访问桌面核验返回 401 SESSION_UPGRADE_REQUIRED，旧无 sid Refresh Token 轮换自动升级创建 sid
+  const legacyAccess =
+    'Bearer ' +
+    jwt.sign(
+      { id: reg.json.data.user.id, username: 'chery', name: 'chery', type: 'access' },
+      'test-access-secret',
+      { expiresIn: 600 }
+    );
+  const legacyIntrospect = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: legacyAccess,
+      'X-Desktop-Service-Key': 'internal-secret-key-01'
+    },
+    body: {}
+  });
+  assert.equal(legacyIntrospect.status, 401);
+  assert.equal(legacyIntrospect.json.data.code, 'SESSION_UPGRADE_REQUIRED');
+
+  const legacyJti = 'legacy_jti_without_sid_01';
+  app.locals.authRepo.saveRefreshToken({
+    jti: legacyJti,
+    userId: reg.json.data.user.id,
+    sessionId: null,
+    expiresAt: Date.now() + 3600 * 1000
+  });
+  const legacyRefresh =
+    'Bearer ' +
+    jwt.sign(
+      { id: reg.json.data.user.id, jti: legacyJti, type: 'refresh' },
+      'test-refresh-secret',
+      { expiresIn: 3600 }
+    );
+  const upgradedRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/refreshToken',
+    headers: { Authorization: legacyRefresh }
+  });
+  assert.equal(upgradedRes.status, 200);
+  const upgradedPayload = app.locals.tokenService.verifyAccessToken(
+    upgradedRes.json.data.accessToken
+  );
+  assert.ok(upgradedPayload.sid);
+  assert.notEqual(upgradedPayload.sid, payloadA1.sid);
+
+  // 5. 退出会话 1（refresh2）：仅撤销 sid1，不影响已升级的另一条会话（upgradedPayload.sid）
+  const logoutRes = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/logout',
+    body: { refreshToken: refresh2 }
+  });
+  assert.equal(logoutRes.status, 200);
+
+  // 退出后即使 access2 未过 JWT exp，requireAuth 和 introspect 均立即拒绝
+  const userinfoAfterLogout = await invokeApp(app, {
+    method: 'GET',
+    url: '/api/userinfo',
+    headers: { Authorization: access2 }
+  });
+  assert.equal(userinfoAfterLogout.status, 401);
+
+  const introspectAfterLogout = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: access2,
+      'X-Desktop-Service-Key': 'internal-secret-key-01'
+    },
+    body: { expectedSessionId: payloadA1.sid }
+  });
+  assert.equal(introspectAfterLogout.status, 401);
+  assert.equal(introspectAfterLogout.json.data.code, 'SESSION_REVOKED');
+
+  // 另一条会话仍然有效，但不能冒用已撤销的 expectedSessionId
+  const otherSessionOk = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: upgradedRes.json.data.accessToken,
+      'X-Desktop-Service-Key': 'internal-secret-key-01'
+    },
+    body: { expectedSessionId: upgradedPayload.sid }
+  });
+  assert.equal(otherSessionOk.status, 200);
+
+  const crossSessionHijack = await invokeApp(app, {
+    method: 'POST',
+    url: '/api/internal/desktop-auth/introspect',
+    headers: {
+      Authorization: upgradedRes.json.data.accessToken,
+      'X-Desktop-Service-Key': 'internal-secret-key-01'
+    },
+    body: { expectedSessionId: payloadA1.sid }
+  });
+  assert.equal(crossSessionHijack.status, 401);
+  assert.equal(crossSessionHijack.json.data.code, 'SESSION_MISMATCH');
+});
