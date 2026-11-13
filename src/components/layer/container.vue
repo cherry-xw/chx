@@ -2,25 +2,30 @@
 import { ElIcon } from 'element-plus'
 import 'element-plus/es/components/icon/style/css'
 import { CaretLeft } from '@element-plus/icons-vue'
-import { ref } from 'vue'
-import { RouterView } from 'vue-router'
+import { computed, ref } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import { useNavStore } from '@/stores/nav'
-const { nav } = useNavStore()
+import { storeToRefs } from 'pinia'
+const { nav } = storeToRefs(useNavStore())
 
 defineOptions({ name: 'BasicLayer' })
 const collapseState = ref(window.matchMedia('(max-width: 760px)').matches)
+const route = useRoute()
+const desktopMode = computed(() => route.meta.desktopMode === true)
 </script>
 
 <template>
   <div id="layer" class="flex absolute inset-0">
     <div
       id="main-navigation"
+      v-show="!desktopMode"
       class="nav flex flex-col h-full overflow-hidden"
       :class="{ collapse: collapseState }"
     >
       <RouterView name="nav" :data="nav" :collapse="collapseState"></RouterView>
     </div>
     <button
+      v-show="!desktopMode"
       type="button"
       class="collpase-btn"
       :class="{ rotate: collapseState }"
@@ -32,7 +37,7 @@ const collapseState = ref(window.matchMedia('(max-width: 760px)').matches)
       <el-icon><CaretLeft /></el-icon>
     </button>
     <div class="main-column flex-1 flex flex-col">
-      <RouterView name="header"></RouterView>
+      <div v-show="!desktopMode" class="site-header" :inert="desktopMode"><RouterView name="header" /></div>
       <RouterView />
     </div>
   </div>

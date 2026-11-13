@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 import { defineStore } from 'pinia'
 import { recursion } from '@/utils/common'
 import { nanoid } from 'nanoid'
@@ -32,6 +32,12 @@ const navOrigin: noKeyNav[] = [
     label: '个人服务',
     name: 'services',
     icon: 'Platform',
+    focus: false
+  },
+  {
+    label: 'SSH 桌面',
+    name: 'desktop',
+    icon: 'Connection',
     focus: false
   },
   {
@@ -178,7 +184,7 @@ const navOrigin: noKeyNav[] = [
 ]
 export const useNavStore = defineStore('nav', () => {
   const allNav = reactive(navOrigin)
-  const nav = allNav.filter((node) => !node.hidden)
+  const nav = computed(() => allNav.filter((node) => !node.hidden))
   const name2Nav = reactive<Record<string, NavTreeSingleNode>>({})
   recursion(allNav as NavTreeSingleNode[], 'children', (node, parent) => {
     node.key = nanoid()

@@ -30,6 +30,8 @@
   --crt-tear-edge: rgba(24, 28, 10, 0.1);
   --color-highlight: #e3f065;
   --color-on-highlight: #141a00;
+  --color-state-danger-fg: #881337;
+  --color-state-danger-bg: #fff1f2;
 }
 
 :root.dark {
@@ -56,6 +58,8 @@
   --color-hero-line: #ffff00;
   --color-highlight: #ffff00;
   --color-on-highlight: #080900;
+  --color-state-danger-fg: #fecdd3;
+  --color-state-danger-bg: #4c0519;
   --crt-grain-opacity: 0.08;
   --crt-scanline: rgba(0, 0, 0, 0.18);
   --crt-scanline-opacity: 0.55;

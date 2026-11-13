@@ -77,6 +77,7 @@ async function hydrateSessionUser() {
   }
   try {
     const res = await requestCurrentUser().sync
+    if (!hasTokenPair()) return
     if (res.status && res.data) {
       userStore.updateUserInfo(res.data)
     } else {
@@ -101,6 +102,7 @@ function goAdmin() {
   router.push({ name: 'admin' })
 }
 async function logout() {
+  const from = encode(route.fullPath || '/')
   try {
     await requestLogout(getRefreshToken()).sync
   } catch {
@@ -108,7 +110,7 @@ async function logout() {
   }
   clearToken()
   userStore.clearUserInfo()
-  router.push({ path: '/login', query: { from: encode(route.fullPath || '/') } })
+  router.push({ path: '/login', query: { from } })
   ElMessage.success('登出成功')
 }
 </script>
