@@ -520,6 +520,13 @@ const remoteCapability = computed(() => {
   font-weight: 600;
 }
 
+/* 选中态按钮 hover 保持选中背景与文字色，避免 hover 覆盖背景后文字与背景同色不可见 */
+.setting-control button.is-selected:hover:not(:disabled) {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-color: var(--color-accent);
+}
+
 .setting-control button:disabled {
   cursor: not-allowed;
   border-style: dashed;

@@ -6,10 +6,19 @@ import {
   moveVisibleBlock,
   normalizeDirectoryOrder
 } from '@/utils/directory-order'
+import {
+  isKnownLayoutPreset,
+  layoutPresets,
+  LAYOUT_CUSTOM_PRESET,
+  LAYOUT_DEFAULT_PRESET,
+  presetOrder,
+  type LayoutPreset
+} from '@/utils/directory-presets'
 
 export const useDirectoryLayoutStore = defineStore('directory-layout', () => {
   const storageKey = 'chery-directory-order'
   const siteStorageKey = 'chery-directory-site-order'
+  const presetStorageKey = 'chery-directory-preset'
   const defaultOrder = directory.map((category) => category.id)
   const defaultSiteOrders = Object.fromEntries(
     directory.map((category) => [category.id, category.sites.map((site) => site.url)])
@@ -72,8 +81,40 @@ export const useDirectoryLayoutStore = defineStore('directory-layout', () => {
       storageAvailable.value = false
     }
   }
+  function readPresetId(): string {
+    try {
+      const saved = localStorage.getItem(presetStorageKey)
+      storageAvailable.value = true
+      return saved && isKnownLayoutPreset(saved) ? saved : LAYOUT_DEFAULT_PRESET
+    } catch {
+      storageAvailable.value = false
+      return LAYOUT_DEFAULT_PRESET
+    }
+  }
+  const presetId = ref(readPresetId())
+  function persistPreset() {
+    try {
+      localStorage.setItem(presetStorageKey, presetId.value)
+      storageAvailable.value = true
+    } catch {
+      storageAvailable.value = false
+    }
+  }
+  function applyPreset(id: string) {
+    const preset: LayoutPreset | undefined = layoutPresets.find((item) => item.id === id)
+    if (!preset) return
+    presetId.value = id
+    save(presetOrder(preset))
+    persistPreset()
+  }
+  /** 手动调整（拖动 / 前后移 / 站点排序）后不再归属任何场景预设。 */
+  function markCustom() {
+    presetId.value = LAYOUT_CUSTOM_PRESET
+    persistPreset()
+  }
   function reorderVisible(previous: readonly string[], next: readonly string[]) {
     save(mergeVisibleOrder(order.value, previous, next))
+    markCustom()
   }
   function orderSites(categoryId: string, sites: DirectoryCategory['sites']) {
     const positions = new Map(
@@ -88,6 +129,7 @@ export const useDirectoryLayoutStore = defineStore('directory-layout', () => {
       ...siteOrders.value,
       [categoryId]: mergeVisibleOrder(current, previous, next)
     }
+    markCustom()
     try {
       localStorage.setItem(siteStorageKey, JSON.stringify(siteOrders.value))
       storageAvailable.value = true
@@ -110,9 +152,12 @@ export const useDirectoryLayoutStore = defineStore('directory-layout', () => {
   }
   function moveBlock(visible: readonly string[], id: string, direction: -1 | 1) {
     save(moveVisibleBlock(order.value, visible, id, direction))
+    markCustom()
   }
   function resetOrder() {
     save(defaultOrder)
+    presetId.value = LAYOUT_DEFAULT_PRESET
+    persistPreset()
     siteOrders.value = { ...defaultSiteOrders }
     try {
       localStorage.setItem(siteStorageKey, JSON.stringify(siteOrders.value))
@@ -123,11 +168,14 @@ export const useDirectoryLayoutStore = defineStore('directory-layout', () => {
   function syncStorage(event: StorageEvent) {
     if (event.key === storageKey || event.key === null) order.value = readOrder()
     if (event.key === siteStorageKey || event.key === null) siteOrders.value = readSiteOrders()
+    if (event.key === presetStorageKey || event.key === null) presetId.value = readPresetId()
   }
   window.addEventListener('storage', syncStorage)
   onScopeDispose(() => window.removeEventListener('storage', syncStorage))
   return {
     orderedCategories,
+    presetId,
+    applyPreset,
     storageAvailable,
     reorderVisible,
     moveBlock,

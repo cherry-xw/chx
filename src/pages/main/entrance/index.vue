@@ -58,6 +58,7 @@ import {
   SITE_HEAT_KEY,
   writeHeat
 } from '@/utils/usage-heat'
+import { layoutPresets } from '@/utils/directory-presets'
 import {
   buildSiteSearchItems,
   rankSiteSearchItems,
@@ -413,16 +414,31 @@ const { running: pageMotion } = useAmbientFocus(
     <section class="directory-section" aria-label="分类站点导航">
       <div class="directory-heading">
         <h2>站点目录</h2>
-        <button
-          type="button"
-          class="layout-toggle"
-          :class="{ selected: editingLayout }"
-          :aria-pressed="editingLayout"
-          :disabled="sorting"
-          @click="toggleLayout"
-        >
-          <Setting aria-hidden="true" />{{ editingLayout ? '完成调整' : '调整布局' }}
-        </button>
+        <div class="layout-switcher" role="group" aria-label="快捷切换布局场景">
+          <button
+            v-for="preset in layoutPresets"
+            :key="preset.id"
+            type="button"
+            class="layout-toggle preset-toggle"
+            :class="{ selected: !editingLayout && layout.presetId === preset.id }"
+            :aria-pressed="!editingLayout && layout.presetId === preset.id"
+            :disabled="sorting"
+            :title="'按' + preset.label + '重排首页区块'"
+            @click="layout.applyPreset(preset.id)"
+          >
+            {{ preset.label }}
+          </button>
+          <button
+            type="button"
+            class="layout-toggle"
+            :class="{ selected: editingLayout }"
+            :aria-pressed="editingLayout"
+            :disabled="sorting"
+            @click="toggleLayout"
+          >
+            <Setting aria-hidden="true" />{{ editingLayout ? '完成调整' : '调整布局' }}
+          </button>
+        </div>
         <button
           ref="directorySearchTrigger"
           type="button"
@@ -1269,9 +1285,18 @@ h1 {
   height: 12px;
 }
 .layout-toggle.selected {
-  border-color: var(--color-border-hover);
-  background: var(--color-highlight);
-  color: var(--color-on-highlight);
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.layout-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.layout-switcher .preset-toggle:not(.selected) {
+  color: var(--color-text-secondary);
 }
 .layout-toolbar {
   display: flex;
@@ -1417,6 +1442,12 @@ button:disabled {
     background: var(--color-accent-soft);
     border-color: var(--color-border-hover);
   }
+  /* 选中态按钮 hover 保持选中背景与可读文字色，避免 hover 只覆盖背景导致文字与背景同色不可见 */
+  .layout-toggle.selected:hover {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    border-color: var(--color-accent);
+  }
 }
 @media (pointer: coarse) {
   .move-controls button,
@@ -1434,7 +1465,7 @@ button:disabled {
     width: 100%;
     order: 3;
   }
-  .layout-toggle {
+  .layout-switcher {
     margin-left: auto;
   }
   .topic-summary .topic-stats {

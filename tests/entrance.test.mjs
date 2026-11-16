@@ -1580,3 +1580,104 @@ test('site search prioritizes user usage habits both on empty query and during f
   assert.match(servicesPage, /recordServiceVisit/)
   assert.match(servicesPage, /SITE_HEAT_KEY/)
 })
+
+test('layout presets cover every block with biased topics first and the switcher keeps selected hover readable', async () => {
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith('@/')) {
+        return nextResolve(
+          new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href,
+          context
+        )
+      }
+      return nextResolve(specifier, context)
+    }
+  })
+  const storageValues = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => storageValues.get(key) ?? null,
+    setItem: (key, value) => storageValues.set(key, value),
+    removeItem: (key) => storageValues.delete(key)
+  }
+  globalThis.window = { addEventListener() {}, removeEventListener() {} }
+  try {
+    const { layoutPresets, presetOrder } = await import('../src/utils/directory-presets.ts')
+    const { useDirectoryLayoutStore } = await import('../src/stores/directory-layout.ts')
+
+  // 预设定义：id 唯一、主题合法
+  assert.equal(new Set(layoutPresets.map((preset) => preset.id)).size, layoutPresets.length)
+  for (const preset of layoutPresets) {
+    assert.ok(preset.label.length > 0)
+    for (const topic of preset.topics) {
+      assert.ok(directoryTopics.some((item) => item.id === topic))
+    }
+  }
+
+  // 每个预设顺序都是全部区块的一个排列，且偏向主题整体排在最前（组内保持默认相对顺序）
+  const defaultIds = directory.map((category) => category.id)
+  for (const preset of layoutPresets) {
+    const order = presetOrder(preset)
+    assert.deepEqual([...order].sort(), [...defaultIds].sort())
+    const biased = new Set(preset.topics)
+    const firstUnbiased = order.findIndex((id) => {
+      const category = directory.find((item) => item.id === id)
+      return category ? !biased.has(category.topic) : true
+    })
+    for (let i = 0; i < firstUnbiased; i += 1) {
+      const category = directory.find((item) => item.id === order[i])
+      assert.ok(category && biased.has(category.topic))
+    }
+  }
+
+  // 应用预设写入区块顺序与预设标识，手动排序转为自定义
+  storageValues.clear()
+  setActivePinia(createPinia())
+  const layout = useDirectoryLayoutStore()
+  const biased = layoutPresets.find((preset) => preset.id === 'ai')
+  assert.ok(biased)
+  layout.applyPreset(biased.id)
+  assert.equal(layout.presetId, 'ai')
+  assert.deepEqual(
+    layout.orderedCategories.map((category) => category.id),
+    presetOrder(biased)
+  )
+  layout.reorderVisible(
+    layout.orderedCategories.map((category) => category.id),
+    [...layout.orderedCategories.map((category) => category.id)].reverse()
+  )
+  assert.equal(layout.presetId, 'custom')
+  assert.equal(storageValues.get('chery-directory-preset'), 'custom')
+  layout.applyPreset('default')
+  assert.equal(layout.presetId, 'default')
+  assert.deepEqual(
+    layout.orderedCategories.map((category) => category.id),
+    defaultIds
+  )
+
+  // 首页提供场景分段按钮组，“调整布局”作为其中一个选项，选中态 hover 保持高亮背景文字可读
+  const home = readFileSync(new URL('../src/pages/main/entrance/index.vue', import.meta.url), 'utf8')
+  assert.match(home, /layout-switcher/)
+  assert.match(home, /layout\.applyPreset\(preset\.id\)/)
+  assert.match(home, /完成调整/)
+  // 场景按钮的次级文字色必须排除选中态，避免覆盖选中文字色导致强调底上出现浅色文字
+  assert.match(home, /\.layout-switcher \.preset-toggle:not\(\.selected\) \{\s*color: var\(--color-text-secondary\)/)
+  assert.match(
+    home,
+    /\.layout-toggle\.selected:hover[^{]*\{[^}]*--color-accent[^}]*--color-on-accent/
+  )
+
+  // 其他选中态按钮 hover 同样保证文字可见（桌面设置应用）
+  const settings = readFileSync(
+    new URL('../src/features/desktop/apps/SettingsApp.vue', import.meta.url),
+    'utf8'
+  )
+  assert.match(
+    settings,
+    /\.setting-control button\.is-selected:hover[^{]*\{[^}]*--color-on-accent/
+  )
+  } finally {
+    hooks.deregister()
+    delete globalThis.window
+    delete globalThis.localStorage
+  }
+})
