@@ -87,8 +87,8 @@
 | LD00 | [网页SSH映射及本机管理设计与确认](08-direct-connection.md) | 进行中 | 5/5：多映射/密钥、跨站来源、资源/持久一致性 | 方向/密钥/去网页已明确；整体DC-03/DC-05细化待确认 |
 | LD01 | 直连浏览器关键能力核实 | 阻塞 | 5/5：真实HTTPS→本地HTTP/WS、权限与流式落盘 | LD00确认及明确浏览器/服务实验授权；不依赖扩展ID |
 | LD02 | 映射配置/密钥/监听与共享核心约束 | 未开始 | 5/5：固定目标/来源/身份、CAS及单条释放、失败隔离 | 整体确认DC-03/DC-05后；共用LC02/03切口，浏览器假设待LD01，下载不挡纯后端 |
-| LD03 | 直连transport、勾选/地址/密钥与身份切换 | 进行中 | 5/5：网站/映射身份、迟到回执、所有APP调用方 | 最新授权前端先行，消费契约已明确；LD02/LD01仍为联调/实测前提 |
-| LD04 | 直连上传下载与全功能保持 | 进行中 | 5/5：用户激活、流式落盘、取消/未知、任务双结果 | LD03及原功能保持表；保存流按最新前端实施指示采用，真实落盘待LD01 |
+| LD03 | 直连transport、勾选/地址/密钥与身份切换 | 进行中 | 5/5：网站/映射身份、迟到回执、所有APP调用方 | 网站前端已实现并通过定向回归；LD02后端/LD01浏览器实测待完成 |
+| LD04 | 直连上传下载与全功能保持 | 进行中 | 5/5：用户激活、流式落盘、取消/未知、任务双结果 | 网站前端保存流与双结果已实现并通过定向回归；真实落盘待LD02/LD01 |
 | LD05 | API-only配置/打包、原生映射管理与去网页 | 未开始 | 5/5：Win32/监管、旧入口撤下、封闭包与来源 | LD02后先管理/去网页切片，网站整合后再完整包；不把源码等同Windows可用 |
 | LC07 | 集中回归与完整交接材料 | 未开始 | 4/5：当前能力自动验证、产物封闭性 | LC06/LD05，且用户解除不最终综合测试限制 |
 | LC08 | Windows/Chrome/真实SSH综合验证与用户验收 | 未开始 | 5/5：实机、大流、设备与用户判断 | LC07、环境/目标授权、wan批准 |
@@ -99,7 +99,7 @@
 
 | ID | 当前事实/影响 | 执行者及下一步 | 解决判据 |
 | --- | --- | --- | --- |
-| O-01 | 最新范围是网页SSH接口映射/去本地网页，后端优先；已选每条映射密钥 | 执行者补一致设计/检查，wan整体确认后按LD02/LD05→网站；冲突的07开发指令失效 | 不重问方向/密钥，不用旧授权扩权；不启动/部署/最终综合测试，实验仍需另授权 |
+| O-01 | 最新范围是网页SSH接口映射/去本地网页，已选每条映射密钥；用户最新指示网站前端先行，LD03/LD04前端代码与定向测试已完成 | wan整体确认DC-03/DC-05细化后，执行者衔接LD02/LD05后端映射/密钥/核心/托盘与去网页；冲突的07开发指令失效 | 不重问方向/密钥，不用旧授权扩权；不启动/部署/最终综合测试，实验仍需另授权 |
 | O-02 | 发布网站origin、公钥/扩展ID未形成固定实值 | LC00读取实际前端部署与用户指定入口；LC01产生公开配置记录，禁止用示例域名发布 | frontend、扩展manifest、本地build-info三者一致，换目录加载ID不变 |
 | O-03 | 原桌面核心仍大量未跟踪，HEAD不能重建工作区 | LC00确定经授权的源码收录/快照基准；保留其他用户改动 | 发布能指定核心提交或明确带脏标记的本地验证快照；正式包不使用脏快照 |
 | O-04 | loopback downloads POST真实来源/错误下载行为未知 | LC01按验证手册V02采证；必要时返回02下载设计 | 一次性票据、Origin/Host、本地header及浏览器结果均符合，未全局放宽云来源 |
@@ -118,14 +118,14 @@
 
 ## 6. 当前恢复检查点
 
-- **当前工作：** 08已按网页SSH专用多映射重写：去本地网页/账号后台，固定SSH目标→HTTP＋WS入口，逐条增改启停删，已取得“映射访问密钥”选择；第3/5/10–12节及V14-21–33同步生命周期/鉴权/原生设置。DC-03/DC-05整体细化待确认，本次只改文档，无产品`local-direct`/映射实现，旧网页源码尚未移除。
-- **实际源码：** LC02/03已有核心切口、导出器、本地宿主/身份库、启动阶段诊断与stdio生命周期；LC04已有Port隔离、取消后真实排空的HTTP槽位/ACK、迟到session回收、续期/租约、WS及下载台账。LC05已接HTTP/WS/download、local身份、缓存scope、配置页与联合下载结果；Runtime整次上传/下载/WS固定原请求上下文，Store隔离迟到认证/取消/关闭确认及重连密码，FileSession拒绝跨scope分页/缓存复用。LC06已有Go托盘/Job监管、封闭清单与输出隔离、生产锁及已安装可达图核对/物化、来源及许可/hash和根workspace/setup入口；扩展正式构建也拒绝dirty。Windows脚本固定Go补丁版本，launcher补了完整文件集合核验及IPC/进程等待句柄归属源码。均不表示交付可用。
-- **最新局部检查：** 2026-11-09，Node22.23.2，所有测试保留`--max-old-space-size=1024 --test-concurrency=2`；以下是分别执行的必要局部检查，退出码均0，不是全前端/最终综合验证或浏览器验收。`terminal-component.test.mjs`11项通过，覆盖原context的能力/PTY创建及迟到关闭、输入/多行确认、延迟剪贴板读取、resize/输出ACK及卸载序号保护；xterm/布局/远端为显式替身，不证明IME/TUI实机。`contracts.test.mjs`筛选`file mutation`、`task snapshot`、`system task context`、`window close context`、终端/API及原有关闭/草稿/创建共46项通过；另筛选上传队列/Runtime及迟到transport切换15项通过。`overlay-host.test.mjs`20项通过，含关闭弹层7项原身份/卸载/同身份保存与放弃检查。最新Store/API/终端及关闭弹层补丁后的vue-tsc通过。
-- **此前修正与复现边界：** 文件创建/删除/粘贴显式传原context，剪贴板身份只在私有内存持有；旧剪贴板不能向替换身份提交，迟到删除/剪切不清除期间重新复制的同路径对象。任务取消、浏览器下载取消后的补拉、快照及错误隔离原身份。文档/窗口/离开确认及迟到PTY释放不丢旧草稿、不借新身份、不解除新等待；被动失效清旧关闭锁以允许后续人工处理。新增29项契约检查中16项在修复前真实失败，先排除了测试访问未公开状态的搭建问题；同身份正向/单次幂等键和复用challengeId的新挑战均有保护。关闭弹层新增7项中3项修复前真实失败；确认后与每个保存前后/放弃分支核原身份，失效不调用后续保存回调，卸载亦失效。终端新增2项延迟剪贴板检查是已有修正的补证，没有新增终端源码变化。
+- **当前工作：** 按用户最新指示先行完成公网网站SSH桌面的`local-direct`前端实现（LD03/LD04前端部分）：正式契约已迁入`docs/desktop/{connection-terminal,protocol,files-tasks,development}.md`，新增`src/api/localDirect.ts`与`src/features/desktop/transport/localDirect.ts`（`LocalDirectDesktopTransport`），完成`desktopBridge.ts`、`types.ts`、`nativeBrowser.ts`、`downloadStatus.ts`、`DesktopRuntime.ts`、`TasksDiagnosticsApp.vue`、`stores/desktop.ts`（含无`sessionStorage`环境下`fallbackClientId`稳定化）与`pages/desktop/connections.vue`接入，并补充定向测试。本地映射后端与Windows原生管理（LD02/LD05）尚待DC-03/DC-05确认后实施，旧独立网页源码尚未移除。
+- **实际源码：** 前端已具备`local-direct`勾选/下拉切换、服务origin严格回环与RFC1918校验、地址草稿与生效分离、LAN明文风险确认、映射访问密钥准入与立即清空、私有内存页面token与单飞续租、迟到或错误会话原origin回收、固定SSH目标核对（`LOCAL_DIRECT_TARGET_MISMATCH`阻断且不发网络请求）、`showSaveFilePicker`首个`await`前同步取句柄与流式写盘及核心/文件双结果摘要。LC02–LC06既有核心切口、本地宿主、扩展桥与Go托盘源码保留；均不表示端到端或Windows交付可用。
+- **最新局部检查：** 2026-11-13，所有Node测试保留`--max-old-space-size=1024 --test-concurrency=2`；`workspace/frontend`下`npm run type-check`（`vue-tsc --build --force`）退出码0；定向运行`tests/desktop/local-transport.test.mjs`（9项）、`tests/desktop/contracts.test.mjs`（142项）、`tests/desktop/connection-panel.test.mjs`（47项）共198项全部通过，覆盖`local-direct`地址/路径边界、密钥交换与私有token、单飞续期、迟到回执原origin撤销、流式保存写盘/非二进制拒绝/长度不符中断取消、Store准入/固定目标阻断/身份切换撤销、`triggerBrowserDownload`先`prepareDownload`再建票据及连接页UI交互。上述为替身定向检查，不代表本地映射后端已实现或真实浏览器V14通过。
+- **此前修正与复现边界：** 文件创建/删除/粘贴显式传原context，剪贴板身份只在私有内存持有；旧剪贴板不能向替换身份提交，迟到删除/剪切不清除期间重新复制的同路径对象。任务取消、浏览器下载取消后的补拉、快照及错误隔离原身份。文档/窗口/离开确认及迟到PTY释放不丢旧草稿、不借新身份、不解除新等待；被动失效清旧关闭锁以允许后续人工处理。此前`terminal-component.test.mjs`11项、`overlay-host.test.mjs`20项及`files-app.test.mjs`48项局部证据保留。
 - **受影响组件与保留证据：** 当前`files-app.test.mjs`48项重验通过，含文件菜单/祖先导航、图片/属性/编辑草稿、Wi-Fi确认与任务/诊断隔离。浮层当前20项已包含此前13项；配对新增4项中3项修复前失败，Element Plus及远端为显式替身。shell指定测试仍失败，唯一已知剩余差异见O-08，不以其他通过抵消。
-- **旧对象局部证据（非映射结果）：** 前端`local-web.test.mjs`15项、实际App/Home/Login/账号SFC＋memory router的`local-web-ui.test.mjs`11项、原网站`connection-panel.test.mjs`45项曾通过；`local-web-build.test.mjs`5项真实Vite fixture不能代替完整构建。backend下载来源/原sid/流终结7项、local-runtime旧web策略5项、原生POST下载/切号2项、packaging/config13项、旧宿主六文件28项及core-config4项只适用各旧对象；退出网页的检查不再是交付义务，也不迁移成direct通过。Go验包/旧双端口/账号菜单仅有静态核对，无Windows/正式包证据。
-- **下一执行人及动作：** wan整体确认08后端映射/原生设置及监听风险细化，执行者迁入正式契约后先LD02/LD05（映射/密钥/核心/托盘/去网页），网站LD03/04后做；不重问方向/密钥。DC-02下载及LD01实机分别保留；旧O-08与实际入包许可仍需处理，无安装、提交、服务启动/实验、部署或最终综合测试授权。
-- **既有实现基准（前次HEAD，非本轮重取）：** 根`6487e8f7c22d6f53822d589189c943aaf694ab16`、frontend`050384990af13237112dac49d64a3760369bb069`、backend`3dcfa7b97dca6519a1130e5ffcd0b57a79009e64`；本轮git status核对根/frontend/backend/browser-extension/local-runtime均有大量原有改动，新项目仍全未跟踪，未覆盖/回滚/提交。当前只改文档；正式发布不能以旧HEAD冒充完整源码。
-- **文档检查：** 2026-11-13本次20份受影响文档的407个本地链接/锚点及目标存在性、88个未修改文档入链、73张表列数、空白与从docs/README的可达性检查均通过；`npm run plan:lint`为3项计划/0阻断/0待核对，根`git diff --check`通过。仅文档自查，无新增产品测试/构建、浏览器实验或独立评审，不证明接口/原生窗口可用；未创建本任务临时运行文件。
+- **旧对象局部证据（非映射结果）：** 前端`local-web.test.mjs`15项、实际App/Home/Login/账号SFC＋memory router的`local-web-ui.test.mjs`11项、`local-web-build.test.mjs`5项真实Vite fixture不能代替完整构建。backend下载来源/原sid/流终结7项、local-runtime旧web策略5项、原生POST下载/切号2项、packaging/config13项、旧宿主六文件28项及core-config4项只适用各旧对象；退出网页的检查不再是交付义务，也不迁移成direct通过。Go验包/旧双端口/账号菜单仅有静态核对，无Windows/正式包证据。
+- **下一执行人及动作：** wan确认08后端映射/原生设置及监听风险细化（DC-03/DC-05）或指示直接进入后端实施后，执行者实施LD02/LD05（backend固定目标约束、local-runtime映射配置/密钥摘要/页面session/多listener、Go托盘/原生映射管理及撤下旧独立网页入口），再与已完成的前端`local-direct`联调；不重问方向/密钥。LD01真实浏览器实验、旧O-08与实际入包许可仍按各自边界处理，无安装、提交、服务启动/实验、部署或最终综合测试授权。
+- **既有实现基准（前次HEAD，非本轮重取）：** 根`6487e8f7c22d6f53822d589189c943aaf694ab16`、frontend`050384990af13237112dac49d64a3760369bb069`、backend`3dcfa7b97dca6519a1130e5ffcd0b57a79009e64`；本轮git status核对根/frontend/backend/browser-extension/local-runtime均有大量原有改动，新项目仍全未跟踪，未覆盖/回滚/提交。正式发布不能以旧HEAD冒充完整源码。
+- **文档检查：** 2026-11-13同步`docs/desktop/{connection-terminal,protocol,files-tasks,development}.md`与`08-direct-connection.md`及三处计划入口；`npm run plan:lint`通过，根与`workspace/frontend`下`git diff --check`通过。无浏览器实验或服务启动；未遗留本任务临时运行文件。
 - **工作区与验证边界：** 前次环境记录为Linux x86_64、默认Node v24.19.0、另有基线v22.23.2、Chrome 157.0.8103.38、无图形显示且未发现Go/Wine；本轮未重新做平台采证。`vite.config.ts`的`https://www.xcherry.top`代理不能单独证明发布origin。backend/frontend和两个新worktree的在途工作保留；本轮未安装依赖、启动服务、导出核心或运行平台实验。O-02/O-04/O-05保留。
 - **完成边界：** P-15未进入综合验收，总桌面任务D09仍按原事项保留；最终验收与计划删除由wan批准。

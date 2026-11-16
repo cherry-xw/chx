@@ -2,7 +2,7 @@
 
 **文档创建时间：** 2026-11-13T15:10:40+08:00
 
-> **方向及鉴权已确认，公网网页前端（LD03/LD04）已按最新指示先行完成；本地映射后端与Windows原生管理（LD02/LD05）仍待实施。** 用户已选择“转换为浏览器接口”，强调“核心就是服务于网页上的ssh连接”，选择“映射访问密钥”，并明确要求先完成网站前端实现。已落实的前端页面交互、消费协议与保存流契约唯一维护于[连接与终端](../../../desktop/connection-terminal.md#公网网页本地接口连接)、[协议](../../../desktop/protocol.md#本地映射页面准入)和[文件与任务](../../../desktop/files-tasks.md#公网网页本地接口下载保存流local-direct)；本页保留宿主、监听、本机管理及待确认后端细化。授权、待决定事项和进度只见[计划入口](README.md)。
+> **方向及鉴权已确认，公网网页前端（LD03/LD04）已按最新指示先行完成；本地映射后端与Windows原生管理（LD02/LD05）仍待实施。** 用户已选择“转换为浏览器接口”，强调“核心就是服务于网页上的ssh连接”，选择“映射访问密钥”，并明确要求先完成网站前端实现。已落实的前端页面交互、消费协议与保存流契约唯一维护于[连接与终端](../../../desktop/connection-terminal.md#公网网页本地接口连接)、[协议](../../../desktop/protocol.md#本地映射页面准入)和[文件与任务](../../../desktop/files-tasks.md#5-下载)；本页保留宿主、监听、本机管理及待确认后端细化。授权、待决定事项和进度只见[计划入口](README.md)。
 
 ## 1. 目标、确认边界与成功定义
 
@@ -153,12 +153,15 @@
 
 `/api/local-direct/v1` 页面准入、续租、释放、错误码及请求头/路径白名单已迁入[协议规范](../../../desktop/protocol.md#本地映射页面准入)作为唯一owner。后端实现必须严格兑现该契约，HTTP端不开放映射列表/设置/增删改/密钥重置。
 
-## 7. 前端transport与文件下载落点
+## 7. 前端transport与所有调用方落点
 
-- 前端 `src/api/localDirect.ts` 与 `src/features/desktop/transport/localDirect.ts`（`LocalDirectDesktopTransport`）、Store 通道切换/准入/固定目标核对及连接页交互已完成，架构映射见[开发映射](../../../desktop/development.md#2-已接入代码与验证映射)。
-- SFTP 浏览、编辑、分块上传与推荐的 `showSaveFilePicker` 流式下载主流程契约唯一维护于[文件与任务规范](../../../desktop/files-tasks.md#公网网页本地接口下载保存流local-direct)；`DesktopRuntime.triggerBrowserDownload` 已在首个网络 `await` 前同步调用 `prepareDownload`，并在任务中心展示核心与本地流式写入双结果摘要。
+前端 `src/api/localDirect.ts` 与 `src/features/desktop/transport/localDirect.ts`（`LocalDirectDesktopTransport`）、Store 通道切换/准入/固定目标核对及连接页交互已完成，架构映射见[开发映射](../../../desktop/development.md#2-已接入代码与验证映射)。
 
-## 8. 中断、恢复与安全边界
+## 8. 文件、下载及任务完成含义
+
+SFTP 浏览、编辑、分块上传、推荐的 `showSaveFilePicker` 流式下载主流程及任务中心双结果摘要，唯一维护于[文件与任务规范](../../../desktop/files-tasks.md#5-下载)；`DesktopRuntime.triggerBrowserDownload` 已在首个网络 `await` 前同步调用 `prepareDownload`，并在任务中心展示核心与本地流式写入双结果摘要。
+
+## 9. 中断、恢复与安全边界
 
 - 探测返回instance/boot/协议/映射代号；停用、目标或监听变更、密钥重置、实例替换均使原租约失效，重新准入建新sid，不接管旧PTY/任务。P-16同sid一次重建语义不得跨映射代号/密钥版本/boot/地址使用。
 - 映射正在监听不等于SSH可达，密钥准入成功不等于指纹或SSH认证成功；错误按监听/准入/SSH阶段反馈。无helper只按原能力分项降级，不隐藏网络、蓝牙、音频或任务中心。
@@ -334,12 +337,12 @@
 | LD01 | 下述真实浏览器关键实验；核网站安全上下文、部署头、允许origin和实际浏览器版本 | HTTP+预检、WS首帧认证、用户权限正常/拒绝、流式落盘均有对应证据；未授权不执行 |
 | LD02 | backend `desktop/app.js`及SSH attempt/连接入口注入可信映射上下文/固定目标约束；local-runtime `src/{config,createLocalRuntime,runtimeHostPolicy}.cjs`，拟增映射registry/密钥摘要/页面session、`directHostPolicy.cjs`与`http/directRoutes.cjs` | API-only无静态/扩展输入；同核心多listener，预检无副作用，固定目标在探测及实际连接/异步完成前均重验，跨映射token/ticket拒绝，单条失败不拖垮其他映射 |
 | LD02/LD05后端先行切片 | 整体确认后实现第10.6–10.7节映射CAS/影响确认/逐条启停/失败管理态及有界stdio；改`launcher/{main_windows,process_windows,web_windows}.go`、`protocol.go`及拟增原生窗口 | saved/effective及未知可解释，取消不变、只清本条资源、无双代号/双核心；无监听检查与Windows实测分别记录，不提供网页账号或整服务重启替代映射管理 |
-| LD03 | `workspace/frontend/src/`下的`api/{desktopBridge,desktop}.ts`、`features/desktop/transport/{types,index,nativeBrowser}.ts`、`features/desktop/entry.ts`、`stores/desktop.ts`及`pages/desktop/connections.vue`；拟新增direct API类型/session协调器/`features/desktop/transport/localDirect.ts` | 勾选/草稿/密钥准入/固定目标核对、完整HTTP/WS路由与迟到回执、网站档案分离有证据；类型检查通过 |
-| LD04 | `workspace/frontend/src/features/desktop/runtime/DesktopRuntime.ts:triggerBrowserDownload`、同features/desktop下的FilesApp/ViewerApp点击调用方、任务展示/取消及上传；逐行核对03功能保持表，复用其他APP | 用户激活在首个await前取得，响应/磁盘双结果、流式背压、取消/磁盘失败及原context隔离；不删原功能换“能连终端” |
+| LD03 | `workspace/frontend/src/`下的`api/{localDirect,desktopBridge,desktop}.ts`、`features/desktop/transport/{types,localDirect,nativeBrowser}.ts`、`stores/desktop.ts`及`pages/desktop/connections.vue` | 勾选/草稿/密钥准入/固定目标核对、完整HTTP/WS路由与迟到回执、网站档案分离有证据；类型检查与定向回归通过 |
+| LD04 | `workspace/frontend/src/features/desktop/runtime/DesktopRuntime.ts:triggerBrowserDownload`、`transport/downloadStatus.ts`、`apps/TasksDiagnosticsApp.vue`、FilesApp/ViewerApp点击调用方及上传；逐行核对03功能保持表，复用其他APP | 用户激活在首个await前取得，响应/磁盘双结果、流式背压、取消/磁盘失败及原context隔离；不删原功能换“能连终端” |
 | LD05 | 根公开配置工具/声明/注入、local-runtime构建/装配/launcher/发布README，frontend旧`desktop-local/`、独立HTML/Vite/构建脚本及根命令/AGENTS引用逐项审计后移除网页专属部分；保留共享主题/APP和用户数据 | 静态托管及web/combined装配不再交付，旧配置明确拒绝/提示迁移；API-only无扩展/静态硬依赖；READY/验包/来源许可及说明一致，不因移除独立网页误删主站或扩展 |
 | LC07/LC08 | 按[05 V14](05-verification.md#v14-公网网页直接访问本地服务)及受影响旧用例集中验证、实机和用户验收 | 先逐项完成需求再集中测试；原“不做最终综合测试”限制被明确变更前不执行，wan最终审批，不能以文档/局部通过代替 |
 
-共享文件严格顺序：先映射契约、backend来源/固定目标与本地宿主，先做获整体确认的配置/密钥/逐条资源/托盘；同时撤下冲突网页交付入口，网站type/API/transport、Store/UI及下载后做。一个执行者整合共享文件/锁；没有子Agent、模型切换、安装、提交/部署或服务启动授权。
+共享文件严格顺序：网站前端（LD03/LD04）已按用户最新指示先行完成；后续在后端DC-03/DC-05确认后实施backend来源/固定目标、本地宿主配置/密钥/逐条资源/托盘及冲突网页入口撤下，最后衔接全链路。一个执行者整合共享文件/锁；没有子Agent、模型切换、安装、提交/部署或服务启动授权。
 
 **LD01最小实验卡（尚未执行）：**
 
