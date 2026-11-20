@@ -23,6 +23,7 @@ const {
 } = require('./utils/schemas');
 const { createTaskRegistry } = require('./tasks/taskRegistry');
 const { createConnectionManager } = require('./ssh/connectionManager');
+const { createTerminalGit } = require('./ssh/terminalGit');
 const { createFileService } = require('./files/fileService');
 const { createSystemBridge } = require('./system/systemBridge');
 const { createDesktopWsServer } = require('./ws/wsServer');
@@ -121,6 +122,7 @@ function createDesktopApp(options = {}) {
     taskRegistry,
     connectionManager
   });
+  const terminalGit = createTerminalGit({ connectionManager, config });
 
   const systemBridge = createSystemBridge({
     config,
@@ -708,6 +710,14 @@ function createDesktopApp(options = {}) {
       return sendOk(res, result, '终端已关闭');
     })
   );
+
+  for (const operation of ['status', 'index', 'history']) {
+    router.post(`/connections/:id/git/${operation}`,
+      controlJsonParser, requireSiteAuth({ requireDesktopHeader: true }), asyncHandler(async (req, res) => {
+        const connectionId = validateOpaqueId(req.params.id, 'connectionId');
+        return sendOk(res, await terminalGit(connectionId, req.desktopAuth, operation, req.body), 'ok');
+      }));
+  }
 
   router.post('/operations/:id/resolve-network', controlJsonParser,
     requireSiteAuth({ requireDesktopHeader: true }), asyncHandler(async (req, res) => {

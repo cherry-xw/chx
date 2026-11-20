@@ -667,6 +667,103 @@ function trustHarness(t, { guest = false } = {}) {
   return fixture;
 }
 
+test('terminal Git HTTP routes use the owned SSH connection without opening or writing a PTY', async (t) => {
+  const h = trustHarness(t);
+  const routeCheck = await invokeApp(h.app, { url: '/api/desktop/connections/route-check/git/status', method: 'POST', body: {} });
+  assert.equal(routeCheck.status, 400);
+  assert.equal(routeCheck.json.data.code, 'INVALID_INPUT');
+  assert.equal(routeCheck.json.data.details.field, 'X-Desktop-ID');
+  assert.equal(h.clients.length, 0);
+  const owner = await h.desktop();
+  const otherDesktop = await h.desktop('other-account');
+  const attempt = await h.start(owner);
+  await h.confirm(owner, attempt);
+  await h.authenticate(owner, attempt);
+  assert.equal(attempt.state, 'connected');
+
+  const cwd = '/work/project/src';
+  const root = '/work/project';
+  const head = 'a'.repeat(40);
+  const calls = [];
+  let staged = false;
+  let terminalUses = 0;
+  const client = h.clients[0];
+  client.shell = () => { terminalUses += 1; throw new Error('unexpected PTY'); };
+  const originalExec = client.exec;
+  client.exec = (command, options, callback) => {
+    if (!command.includes('--literal-pathspecs')) return originalExec(command, options, callback);
+    assert.equal(options.pty, false);
+    const stream = new EventEmitter();
+    stream.stderr = new EventEmitter();
+    stream.close = () => {};
+    stream.end = (bytes) => {
+      const args = bytes.toString('utf8').slice(0, -1).split('\0');
+      let operation;
+      let output = '';
+      if (command.includes(' rev-parse ')) {
+        operation = 'root';
+        output = `${root}\n`;
+      } else if (command.includes(' status ')) {
+        operation = 'status';
+        const entry = staged ? ['1 A. N...', '000000', '100644', '100644', '0'.repeat(40), head, 'src/file.txt'].join(' ') : '? src/file.txt';
+        output = [`# branch.oid ${head}`, '# branch.head main', entry, ''].join('\0');
+      } else if (command.includes(' add ')) {
+        operation = 'stage';
+        staged = true;
+      } else if (command.includes(' restore ')) {
+        operation = 'unstage';
+        staged = false;
+      } else if (command.includes(' log ')) {
+        operation = 'history';
+        output = [head, '2026-11-19T10:00:00Z', 'Author', 'Subject', 'Subject\n\nMessage\n', ''].join('\0');
+      }
+      calls.push({ operation, args });
+      queueMicrotask(() => {
+        if (output) stream.emit('data', Buffer.from(output));
+        stream.emit('exit', operation ? 0 : 1);
+        stream.emit('close');
+      });
+    };
+    callback(null, stream);
+  };
+
+  const git = `/connections/${attempt.connectionId}/git`;
+  const requestGit = (operation, body, headers = owner) => h.request(`${git}/${operation}`, 'POST', body, headers);
+  const noRoute = await requestGit('unregistered', { cwd });
+  assert.equal(noRoute.status, 404);
+  assert.equal(noRoute.json.msg, '桌面接口不存在');
+  const notOwned = await requestGit('status', { cwd }, otherDesktop);
+  assert.equal(notOwned.status, 404);
+  assert.equal(notOwned.json.msg, 'SSH 连接不存在');
+  assert.equal(calls.length, 0);
+
+  const result = await requestGit('status', { cwd });
+  assert.equal(result.status, 200);
+  const initial = result.json.data.repository;
+  assert.equal(initial.root, root);
+  assert.equal(initial.entries[0].unstaged, '?');
+  const args = { cwd, root, version: initial.version, action: 'stage', scope: { kind: 'folder', path: 'src' } };
+  const changed = await requestGit('index', args);
+  assert.equal(changed.status, 200);
+  const afterStage = changed.json.data.repository;
+  assert.equal(afterStage.entries[0].staged, 'A');
+  const stale = await requestGit('index', args);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.data.code, 'GIT_SNAPSHOT_CHANGED');
+  const undone = await requestGit('index', { ...args, version: afterStage.version, action: 'unstage', scope: { kind: 'files', paths: ['src/file.txt'] } });
+  assert.equal(undone.status, 200);
+  assert.equal(undone.json.data.repository.entries[0].staged, null);
+  const history = await requestGit('history', { cwd, root, head, offset: 0 });
+  assert.equal(history.status, 200);
+  assert.equal(history.json.data.commits[0].message, 'Subject\n\nMessage\n');
+  assert.equal(history.json.data.nextOffset, null);
+  assert.deepEqual(calls.filter(({ operation }) => ['stage', 'unstage', 'history'].includes(operation)), [
+    { operation: 'stage', args: [root, 'src/file.txt'] }, { operation: 'unstage', args: [root, 'src/file.txt'] },
+    { operation: 'history', args: [root, head, '0'] }
+  ]);
+  assert.equal(terminalUses, 0);
+});
+
 test('P-11 profile HTTP boolean validation, legacy defaults, update preservation and idempotent strategy replay', async (t) => {
   const h = trustHarness(t);
   const values = { label: 'entry', host: 'ubuntu.local', port: 22, username: 'ubuntu' };
