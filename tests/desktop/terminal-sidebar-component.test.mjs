@@ -18,12 +18,28 @@ const fixture = `data:text/javascript,${encodeURIComponent(`
   export class DesktopClientError extends Error {
     constructor(status, code, message) { super(message); this.status = status; this.code = code; }
   }
+  export const getTerminalGitStatus = async (...args) => {
+    f().status.push(args);
+    if (f().statusError) throw new DesktopClientError(...f().statusError);
+    return { repository: f().repo };
+  };
+  export const updateTerminalGitIndex = async (...args) => {
+    f().mutations.push(args[2]);
+    if (f().writeWait) await f().writeWait;
+    if (f().writeError) throw new Error(f().writeError);
+    return { repository: f().repo };
+  };
+  export const getTerminalGitHistory = async (...args) => {
+    const { offset } = args[2]; f().pages.push(offset);
+    if (f().historyWait) await f().historyWait;
+    return { commits: [{ hash: String(offset), title: 'submit ' + offset, author: 'Author', time: '2026-11-19T10:00:00Z', message: 'full message ' + offset }], nextOffset: offset === 0 ? 20 : null };
+  };
   export default { render() { return null; } };
 `)}`
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (['../shell/DesktopIcon.vue', '../shell/desktopDialogs', './fileSession', '@/api/desktop', '@/stores/desktop'].includes(specifier)) return { url: fixture, shortCircuit: true }
-    if (['./fileMenu', './fileTypes', '../shell/contextMenu'].includes(specifier)) return next(new URL(`${specifier}.ts`, component).href, context)
+    if (['./terminalSidebarTree', './fileMenu', './fileTypes', '../shell/contextMenu'].includes(specifier)) return next(new URL(`${specifier}.ts`, component).href, context)
     return next(specifier, context)
   },
   load(url, context, next) {
@@ -72,11 +88,16 @@ const renderer = createRenderer({
 const walk = (node, predicate) => predicate(node) ? node : node.children?.map(child => walk(child, predicate)).find(Boolean)
 const turn = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }
 
-test('directory sidebar loads subfolders on demand and reports refresh and hidden items', async t => {
+test('Git sidebar recovers from a missing route, keeps group actions separate and pages history in place', async t => {
   const previousElement = globalThis.HTMLElement
   globalThis.HTMLElement = Element
   const snapshots = reactive(new Map())
-  const h = { dirs: [] }
+  const h = { status: [], mutations: [], pages: [], dirs: [], repo: { root: '/repo', branch: 'main', head: 'mock-head', version: 'v1', entries: [
+    { path: 'src/deep/one', staged: null, unstaged: 'M', actionable: true },
+    { path: 'src/two', staged: null, unstaged: 'D', actionable: true },
+    { path: 'src/new', staged: null, unstaged: '?', actionable: true },
+    { path: 'tracked', staged: 'A', unstaged: null, actionable: true }
+  ] } }
   h.session = { peek: path => snapshots.get(path), stalePaths: new Set(), async directory(path) {
     h.dirs.push(path)
     if (h.dirWait) await h.dirWait
@@ -98,6 +119,7 @@ test('directory sidebar loads subfolders on demand and reports refresh and hidde
   assert.deepEqual(h.dirs, ['/repo'])
   assert.equal(status('directory'), '1 个文件夹 · 1 个文件')
   assert.equal(Boolean(prop('title', '.hidden')), false)
+  assert.equal(walk(parentOf.get(prop('title', 'tracked')), node => node.props?.['data-status'] === 'A')?.props.title, '暂存区：新增')
   let finishFolder
   h.dirWait = new Promise(resolve => { finishFolder = resolve })
   click('aria-label', '显示隐藏项'); click('title', 'src'); await turn()
@@ -113,13 +135,101 @@ test('directory sidebar loads subfolders on demand and reports refresh and hidde
   assert.equal(status('directory'), '1 个文件夹 · 2 个文件')
   let finishDirectory
   h.dirWait = new Promise(resolve => { finishDirectory = resolve })
-  click('aria-label', '刷新目录'); await turn()
+  click('aria-label', '刷新目录与 Git 状态'); await turn()
   assert.equal(status('directory'), '正在刷新目录…')
   assert.equal(Boolean(prop('class', 'folder-loading')), false)
   assert.equal(Boolean(prop('title', 'src')), true)
   finishDirectory(); h.dirWait = null; await turn()
   assert.equal(status('directory'), '1 个文件夹 · 2 个文件')
 
+  h.statusError = [404, 'RESOURCE_NOT_FOUND', '桌面接口不存在']
+  click('id', 'w-git-tab'); await turn()
+  assert.equal(prop('id', 'w-git-tab').props['aria-selected'], true)
+  assert.equal(prop('id', 'w-directory-tab').props.tabindex, -1)
+  assert.match(status('git') || '', /已更新的桌面服务或本机宿主/)
+  assert.equal(Boolean(prop('aria-label', '暂存全部')?.props.disabled), true)
+  h.statusError = [404, 'RESOURCE_NOT_FOUND', 'SSH 连接不存在']
+  click('aria-label', '刷新 Git 状态与历史'); await turn()
+  assert.equal(status('git'), 'SSH 连接不存在')
+  h.statusError = [0, 'BRIDGE_ROUTE_DENIED', '不允许的业务方法或内容类型']
+  click('aria-label', '刷新 Git 状态与历史'); await turn()
+  assert.match(status('git') || '', /检查扩展版本/)
+  h.statusError = null
+  click('aria-label', '刷新 Git 状态与历史'); await turn()
+  assert.equal(Boolean(prop('aria-label', '暂存全部')?.props.disabled), false)
+  assert.ok(h.status.every(([, , cwd]) => cwd === '/repo'))
+  const fileButton = prop('title', '/repo/src/deep/one')
+  assert.equal(fileButton?.props.class, 'row-main')
+  const fileLabel = walk(fileButton, node => node.props?.class === 'git-file-label')
+  assert.equal(fileLabel?.children[0]?.text, 'one')
+  assert.equal(fileLabel?.children[1]?.text, 'deep')
+  assert.equal(Boolean(walk(prop('title', '/repo/tracked'), node => node.props?.class?.includes('git-parent-name'))), false)
+  assert.equal(prop('data-status', '?')?.text, 'U')
+  assert.match(prop('data-status', '?')?.props.title || '', /未跟踪/)
+  click('aria-label', '暂存 one'); await turn()
+
+  click('aria-label', '切换目录树'); await turn()
+  assert.equal(Boolean(walk(prop('title', '/repo/src/deep/one'), node => node.props?.class?.includes('git-parent-name'))), false)
+  assert.equal(status('git-unstaged'), '3 个文件')
+  assert.equal(status('git-staged'), '1 个文件')
+  assert.equal(prop('data-status', 'M')?.props.title, '修改')
+  assert.equal(prop('data-status', 'D')?.props.title, '删除')
+  for (const [action, marker] of [['暂存 one', 'M'], ['暂存 two', 'D'], ['取消暂存 tracked', 'A']]) {
+    const row = parentOf.get(prop('aria-label', action))
+    assert.equal(row?.children.at(-1)?.props?.['data-status'], marker)
+    assert.equal(row?.children.at(-2)?.props?.['aria-label'], action)
+  }
+
+  let finishWrite
+  h.writeWait = new Promise(resolve => { finishWrite = resolve })
+  click('aria-label', '暂存 src'); await turn()
+  assert.equal(status('git'), '')
+  assert.equal(status('git-unstaged'), '正在暂存…')
+  assert.equal(status('git-staged'), '正在更新暂存区…')
+  assert.equal(status('git-history'), '展开后读取提交历史')
+  assert.equal(prop('id', 'w-git-unstaged').props['aria-busy'], true)
+  assert.equal(prop('id', 'w-git-history').props['aria-busy'], false)
+  finishWrite(); h.writeWait = null; await turn()
+  assert.equal(status('git-unstaged'), '3 个文件')
+  click('aria-label', '取消暂存 tracked'); await turn()
+  click('aria-label', '暂存全部'); await turn()
+  assert.deepEqual(h.mutations.map(({ action, scope }) => [action, scope]), [
+    ['stage', { kind: 'files', paths: ['src/deep/one'] }],
+    ['stage', { kind: 'folder', path: 'src' }], ['unstage', { kind: 'files', paths: ['tracked'] }], ['stage', { kind: 'group' }]
+  ])
+
+  const resize = prop('role', 'separator')
+  resize.props.onPointerdown({ button: 0, pointerId: 1, clientY: 100, currentTarget: resize, preventDefault() {} })
+  resize.props.onPointermove({ pointerId: 1, clientY: 120 })
+  resize.props.onPointerup()
+  await turn()
+  assert.equal(prop('role', 'separator').props['aria-valuenow'], 60)
+  assert.equal(prop('aria-controls', 'w-git-unstaged').props['aria-expanded'], true)
+
+  assert.deepEqual(h.pages, [])
+  let finishHistory
+  h.historyWait = new Promise(resolve => { finishHistory = resolve })
+  click('aria-controls', 'w-git-history'); await turn()
+  assert.equal(status('git-history'), '正在读取提交历史…')
+  assert.equal(status('git-unstaged'), '3 个文件')
+  finishHistory(); h.historyWait = null; await turn()
+  assert.equal(status('git-history'), '已加载 1 条提交')
+  const statusReads = h.status.length
+  click('id', 'w-directory-tab'); click('id', 'w-git-tab'); await turn()
+  assert.equal(h.status.length, statusReads + 1)
+  assert.deepEqual(h.pages, [0])
+  prop('id', 'w-git-history').props.onScrollPassive({ currentTarget: { scrollHeight: 250, scrollTop: 142, clientHeight: 100 } }); await turn()
+  assert.deepEqual(h.pages, [0, 20])
+  assert.equal(status('git-history'), '共 2 条提交')
+  click('aria-controls', 'w-git-history'); click('aria-controls', 'w-git-history'); await turn()
+  assert.deepEqual(h.pages, [0, 20])
+
+  h.writeError = 'Git 状态已变更'
+  click('aria-label', '取消暂存 tracked'); await turn()
+  assert.match(status('git-staged'), /Git 状态已变更。请刷新后核对暂存区。/)
+  assert.equal(status('git-unstaged'), '3 个文件')
+  assert.equal(status('git'), '')
+  assert.equal(Boolean(prop('aria-label', '暂存全部')?.props.disabled), true)
 })
 
 async function mountDirectory(t, windowIds = ['w']) {
@@ -132,8 +242,8 @@ async function mountDirectory(t, windowIds = ['w']) {
   ]
   const child = { path: '/repo/sub/deep', name: 'deep', kind: 'directory' }
   const snapshots = reactive(new Map())
-  const h = { dirs: [], opens: [], writes: [], patches: [], removals: [], invalidations: [], dialogs: [], input: [],
-    context: Object.freeze({ original: true }) }
+  const h = { status: [], dirs: [], opens: [], writes: [], patches: [], removals: [], invalidations: [], dialogs: [], input: [],
+    context: Object.freeze({ original: true }), repo: null }
   h.session = { peek: path => snapshots.get(path), stalePaths: new Set(), async directory(path) {
     h.dirs.push(path)
     const result = { path, entries: path === '/repo' ? files : path === '/repo/sub' ? [child] : [] }

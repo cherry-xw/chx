@@ -112,7 +112,7 @@ watch(() => props.sidebarOpen, (open) => {
   if (open) {
     sidebarMounted.value = true
     void nextTick(() => {
-      if (props.sidebarOpen) appEl.value?.querySelector?.<HTMLElement>('[data-sidebar-focus]')?.focus({ preventScroll: true })
+      if (props.sidebarOpen) appEl.value?.querySelector?.<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
     })
   }
   else if (directoryProbe) finishDirectoryRead()

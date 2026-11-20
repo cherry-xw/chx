@@ -7,7 +7,11 @@ import { useDesktopStore, type TerminalFileWrite } from '@/stores/desktop'
 import { fileOpenWithMenu, type FileOpenApp } from './fileMenu'
 import { fileSessionFor, sortFileEntries } from './fileSession'
 import { fileViewer, resolveFileOpen, statFileOpenTarget } from './fileTypes'
-import { DesktopClientError, type DesktopRequestContext, type FileEntryDto } from '@/api/desktop'
+import { gitAbsolutePath, gitRows, gitStatusSymbol, gitStatusText, type GitGroup, type GitTreeRow } from './terminalSidebarTree'
+import {
+  DesktopClientError, getTerminalGitHistory, getTerminalGitStatus, updateTerminalGitIndex,
+  type DesktopRequestContext, type FileEntryDto, type TerminalGitCommit, type TerminalGitEntry, type TerminalGitRepository, type TerminalGitScope
+} from '@/api/desktop'
 
 const props = defineProps<{
   windowId: string; desktopId: string; connectionId: string; context: DesktopRequestContext;
@@ -15,11 +19,13 @@ const props = defineProps<{
   canRead: boolean; isCurrent: () => boolean
 }>()
 const emit = defineEmits<{ close: []; readDirectory: [] }>()
+type Section = GitGroup | 'history'
 type FileClip = { mode: 'copy' | 'cut'; entry: FileEntryDto }
 type FileDraft = {
   kind: 'file' | 'directory' | 'rename'; directory: string; anchor: string; entry?: FileEntryDto; name: string; error: string
 }
 const store = useDesktopStore()
+const tab = ref<'directory' | 'git'>('directory')
 const files = fileSessionFor(props.desktopId, props.connectionId)
 const root = ref('')
 const pendingPath = ref('')
@@ -39,14 +45,55 @@ const confirmingDelete = ref(false)
 const fileFeedback = ref<{ text: string; error: boolean } | null>(null)
 let editReturnFocus: HTMLElement | null = null
 let fileEpoch = 0
+const repo = shallowRef<TerminalGitRepository | null>(null)
+const checkedGit = ref(false)
+const gitLoading = ref(false)
+const writingGroup = ref<GitGroup | null>(null)
+const gitError = ref('')
+const indexError = ref<{ group: GitGroup; message: string } | null>(null)
+const statusStale = ref(false)
+const treeMode = ref(false)
+const selected = reactive({ staged: new Set<string>(), unstaged: new Set<string>() })
+const anchored = reactive<Record<GitGroup, string>>({ staged: '', unstaged: '' })
+const closedFolders = reactive({ staged: new Set<string>(), unstaged: new Set<string>() })
+const collapsed = reactive<Record<Section, boolean>>({ staged: false, unstaged: false, history: true })
+const weights = reactive<Record<Section, number>>({ staged: 1, unstaged: 1, history: 1 })
+const bodyEls: Partial<Record<Section, HTMLElement>> = {}
+const commits = shallowRef<TerminalGitCommit[]>([])
+const nextOffset = ref<number | null>(0)
+const historyLoading = ref(false)
+const historyError = ref('')
+const detail = shallowRef<TerminalGitCommit | null>(null)
+const pinnedDetail = ref('')
 let pathRevision = 0
+let gitRevision = 0
+let historyRevision = 0
 let disposed = false
+let resize: { pointer: number; y: number; before: Section; after: Section; a: number; b: number } | null = null
 const folderLabel = '读取终端目录：在当前终端执行一次 pwd，并将左侧切换到该路径。请在空白命令提示符下使用。'
 
 const available = computed(() => props.connected && props.isCurrent())
-const directoryActive = computed(() => props.visible && available.value && !pendingPath.value)
+const directoryActive = computed(() => props.visible && available.value && tab.value === 'directory' && !pendingPath.value)
 const canEditFiles = computed(() => directoryActive.value && !refreshingDirectory.value && !props.reading && !fileWrite.value && !confirmingDelete.value)
 watch(available, () => { fileEpoch++; fileClipboard.value = null }, { flush: 'sync' })
+const entries = computed(() => {
+  const result: Record<GitGroup, TerminalGitEntry[]> = { staged: [], unstaged: [] }
+  for (const entry of repo.value?.entries || []) {
+    if (entry.staged) result.staged.push(entry)
+    if (entry.unstaged) result.unstaged.push(entry)
+  }
+  return result
+})
+const sections = computed<Section[]>(() => entries.value.staged.length || writingGroup.value === 'unstaged'
+  ? ['staged', 'unstaged', 'history'] : ['unstaged', 'history'])
+const rows = computed(() => ({
+  staged: gitRows(entries.value.staged, treeMode.value, closedFolders.staged),
+  unstaged: gitRows(entries.value.unstaged, treeMode.value, closedFolders.unstaged)
+}))
+const statusByFile = computed(() => {
+  const repository = repo.value
+  return new Map(repository?.entries.map(entry => [gitAbsolutePath(repository.root, entry.path), entry]))
+})
 const directoryRows = computed(() => {
   const result: { entry: FileEntryDto; depth: number }[] = []
   const visit = (path: string, depth: number) => {
@@ -77,8 +124,27 @@ const directorySummary = computed(() => {
   }
   return `${folders} 个文件夹 · ${files} 个文件`
 })
+const gitOverview = computed(() => {
+  if (gitError.value) return gitError.value
+  if (repo.value) return ''
+  if (pendingPath.value) return '正在等待目录路径…'
+  if (gitLoading.value) return '正在读取 Git 状态…'
+  return checkedGit.value ? '当前目录不在 Git 仓库中。' : '请先在「目录」中读取当前路径。'
+})
 
 function message(error: unknown) { return error instanceof Error ? error.message : '请求失败' }
+function gitErrorMessage(error: unknown) {
+  if (error instanceof DesktopClientError) {
+    if (error.status === 404 && (error.code === 'HTTP_404' ||
+      (error.code === 'RESOURCE_NOT_FOUND' && error.message === '桌面接口不存在'))) {
+      return '当前桌面服务未匹配 Git 接口，请检查请求是否转发到已更新的桌面服务或本机宿主。'
+    }
+    if (error.code === 'BRIDGE_ROUTE_DENIED' && error.message === '不允许的业务方法或内容类型') {
+      return '当前浏览器扩展未放行 Git 接口，请检查扩展版本。'
+    }
+  }
+  return message(error)
+}
 function current() { return !disposed && props.isCurrent() }
 function openAppFor(entry: FileEntryDto): FileOpenApp | null {
   if (entry.unsupportedName || entry.brokenLink) return null
@@ -340,10 +406,65 @@ function onNameKey(event: KeyboardEvent) {
   if (event.key === 'Enter') void submitFileEdit()
   else if (!fileWrite.value) cancelFileEdit(true)
 }
+function setBody(section: Section, el: unknown) { if (el instanceof HTMLElement) bodyEls[section] = el; else delete bodyEls[section] }
+function clearHistory() {
+  historyRevision++
+  historyLoading.value = false
+  historyError.value = ''
+  commits.value = []
+  nextOffset.value = 0
+  detail.value = null
+  pinnedDetail.value = ''
+}
+
+function setRepository(next: TerminalGitRepository | null, reset = false) {
+  const prior = repo.value
+  repo.value = next
+  checkedGit.value = true
+  statusStale.value = false
+  if (reset || prior?.root !== next?.root || prior?.head !== next?.head) clearHistory()
+  if (prior?.root !== next?.root) {
+    for (const group of ['staged', 'unstaged'] as const) {
+      selected[group].clear()
+      closedFolders[group].clear()
+      anchored[group] = ''
+    }
+  } else {
+    for (const group of ['staged', 'unstaged'] as const) {
+      const existing = new Set(entries.value[group].map(entry => entry.path))
+      for (const path of selected[group]) if (!existing.has(path)) selected[group].delete(path)
+    }
+  }
+  if (next && nextOffset.value === 0 && !historyError.value) void loadHistory()
+}
+
+async function refreshGit(reset = false) {
+  if (!root.value || !available.value || gitLoading.value || writingGroup.value || pendingPath.value) return
+  const revision = ++gitRevision, cwd = root.value
+  gitError.value = ''
+  indexError.value = null
+  gitLoading.value = true
+  try {
+    const result = await getTerminalGitStatus(props.desktopId, props.connectionId, cwd, props.context)
+    if (current() && revision === gitRevision) setRepository(result.repository, reset)
+  } catch (error) {
+    if (current() && revision === gitRevision) {
+      gitError.value = gitErrorMessage(error)
+      statusStale.value = true
+    }
+  } finally {
+    if (revision === gitRevision) gitLoading.value = false
+  }
+}
+
 watch(() => [props.cwd, props.visible, available.value] as const, async ([cwd, visible, connected]) => {
   if (!visible || !connected || !cwd || cwd === root.value || cwd === pendingPath.value) return
   const revision = ++pathRevision
   pendingPath.value = cwd
+  gitRevision++
+  historyRevision++
+  gitLoading.value = false
+  historyLoading.value = false
   directoryError.value = ''
   try {
     const page = await files.directory(cwd, true)
@@ -355,12 +476,19 @@ watch(() => [props.cwd, props.visible, available.value] as const, async ([cwd, v
       dirErrors.clear()
       dirSelection.value = ''
       fileFeedback.value = null
+      repo.value = null
+      checkedGit.value = false
+      gitError.value = ''
+      indexError.value = null
+      clearHistory()
+      for (const group of ['staged', 'unstaged'] as const) { selected[group].clear(); closedFolders[group].clear(); anchored[group] = '' }
     }
   } catch (error) {
     if (current() && revision === pathRevision) directoryError.value = message(error)
   } finally {
     if (revision === pathRevision) {
       pendingPath.value = ''
+      if (current()) void refreshGit()
     }
   }
 }, { immediate: true })
@@ -394,6 +522,7 @@ async function refreshDirectory() {
   const revision = pathRevision, cwd = root.value
   const visible = directoryRows.value.filter(({ entry }) => expanded.has(entry.path)).map(({ entry }) => entry.path)
   try {
+    void refreshGit()
     await loadDirectory(cwd, true)
     for (const path of visible) {
       if (!current() || pathRevision !== revision || !props.visible) break
@@ -401,25 +530,192 @@ async function refreshDirectory() {
     }
   } finally { refreshingDirectory.value = false }
 }
-onBeforeUnmount(() => { disposed = true; pathRevision++ })
+
+function selectTab(next: 'directory' | 'git') {
+  if (tab.value === next) return
+  tab.value = next
+  if (next === 'git') void refreshGit()
+  else closeDetail()
+}
+
+function onTabKey(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  selectTab(event.key === 'Home' ? 'directory' : event.key === 'End' ? 'git' : tab.value === 'git' ? 'directory' : 'git')
+  const parent = (event.target as HTMLElement).parentElement
+  void nextTick(() => parent?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus())
+}
+
+function selectGit(group: GitGroup, row: GitTreeRow, event: MouseEvent | KeyboardEvent) {
+  if (!row.entry) {
+    if (!closedFolders[group].delete(row.path)) closedFolders[group].add(row.path)
+    return
+  }
+  const target = selected[group]
+  if (event.shiftKey && anchored[group]) {
+    const visible = rows.value[group].filter(item => item.entry?.actionable).map(item => item.path)
+    const a = visible.indexOf(anchored[group]), b = visible.indexOf(row.path)
+    if (a !== -1 && b !== -1) {
+      if (!event.ctrlKey && !event.metaKey) target.clear()
+      for (const path of visible.slice(Math.min(a, b), Math.max(a, b) + 1)) target.add(path)
+      return
+    }
+  }
+  if (!event.ctrlKey && !event.metaKey) target.clear()
+  if (row.entry.actionable) {
+    if (!target.delete(row.path)) target.add(row.path)
+    anchored[group] = row.path
+  }
+}
+
+const actionable = computed(() => available.value && !!repo.value && !writingGroup.value && !gitLoading.value && !statusStale.value && !pendingPath.value)
+async function changeIndex(group: GitGroup, scope: TerminalGitScope) {
+  const repository = repo.value, cwd = root.value, revision = gitRevision
+  if (!actionable.value || !repository || !cwd) return
+  writingGroup.value = group
+  indexError.value = null
+  try {
+    const result = await updateTerminalGitIndex(props.desktopId, props.connectionId, {
+      cwd, root: repository.root, version: repository.version, action: group === 'staged' ? 'unstage' : 'stage', scope
+    }, props.context)
+    if (current() && revision === gitRevision) setRepository(result.repository)
+  } catch (error) {
+    if (current() && revision === gitRevision) {
+      indexError.value = { group, message: `${gitErrorMessage(error).replace(/。$/, '')}。请刷新后核对暂存区。` }
+      statusStale.value = true
+    }
+  } finally {
+    writingGroup.value = null
+    if (current() && revision !== gitRevision) void refreshGit()
+  }
+}
+
+const names: Record<Section, string> = { staged: '暂存区', unstaged: '更改', history: 'Commit' }
+const verbs: Record<GitGroup, string> = { staged: '取消暂存', unstaged: '暂存' }
+function sectionBusy(section: Section) {
+  return section === 'history' ? historyLoading.value : !!writingGroup.value || gitLoading.value
+}
+function sectionError(section: Section) {
+  return section === 'history' ? historyError.value : indexError.value?.group === section ? indexError.value.message : ''
+}
+function sectionSummary(section: Section) {
+  const error = sectionError(section)
+  if (error) return error
+  if (section === 'history') {
+    if (historyLoading.value) return commits.value.length ? '正在加载更早的提交…' : '正在读取提交历史…'
+    if (nextOffset.value === 0) return collapsed.history ? '展开后读取提交历史' : '尚未读取提交历史'
+    if (!commits.value.length) return '没有提交记录'
+    return nextOffset.value === null ? `共 ${commits.value.length} 条提交` : `已加载 ${commits.value.length} 条提交`
+  }
+  if (writingGroup.value === section) return `正在${verbs[section]}…`
+  if (writingGroup.value) return `正在更新${names[section]}…`
+  if (gitLoading.value) return '正在刷新状态…'
+  const selection = selected[section].size
+  return `${entries.value[section].length} 个文件${selection > 1 ? ` · 已选 ${selection} 项` : ''}`
+}
+function actionIcon(group: GitGroup) { return group === 'staged' ? 'undo' : 'plus' }
+function toggleSection(section: Section) {
+  collapsed[section] = !collapsed[section]
+  if (section === 'history') {
+    if (collapsed.history) closeDetail()
+    else if (nextOffset.value === 0) void loadHistory()
+  }
+}
+
+async function loadHistory() {
+  const offset = nextOffset.value, repository = repo.value
+  if (!repository || !available.value || !props.visible || tab.value !== 'git' || collapsed.history || offset === null || historyLoading.value || pendingPath.value) return
+  const revision = historyRevision
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const result = await getTerminalGitHistory(props.desktopId, props.connectionId,
+      { cwd: root.value, root: repository.root, head: repository.head, offset }, props.context)
+    if (!current() || revision !== historyRevision) return
+    commits.value = [...commits.value, ...result.commits]
+    nextOffset.value = result.nextOffset
+  } catch (error) {
+    if (current() && revision === historyRevision) historyError.value = gitErrorMessage(error)
+  } finally {
+    if (revision === historyRevision) historyLoading.value = false
+  }
+}
+
+function scrollHistory(event: Event) {
+  const body = event.currentTarget as HTMLElement
+  if (!historyError.value && body.scrollHeight - body.scrollTop - body.clientHeight < 64) void loadHistory()
+}
+function closeDetail() { detail.value = null; pinnedDetail.value = '' }
+function showDetail(commit: TerminalGitCommit) { if (!pinnedDetail.value) detail.value = commit }
+function hideDetail(commit: TerminalGitCommit) { if (!pinnedDetail.value && detail.value?.hash === commit.hash) detail.value = null }
+function toggleDetail(commit: TerminalGitCommit) {
+  if (pinnedDetail.value === commit.hash) closeDetail()
+  else { pinnedDetail.value = commit.hash; detail.value = commit }
+}
+const commitTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' })
+function commitTime(time: string) { return commitTimeFormat.format(new Date(time)) }
+
+function beforeSection(section: Section): Section | undefined {
+  const index = sections.value.indexOf(section)
+  const before = index > 0 ? sections.value[index - 1] : undefined
+  return before && !collapsed[before] && !collapsed[section] ? before : undefined
+}
+
+function measuredWeights() {
+  for (const section of sections.value) if (!collapsed[section]) weights[section] = Math.max(1, bodyEls[section]?.clientHeight || 1)
+}
+function adjust(before: Section, after: Section, a: number, b: number, distance: number) {
+  const total = a + b
+  const min = Math.min(40, total / 2)
+  weights[before] = Math.max(min, Math.min(total - min, a + distance))
+  weights[after] = total - weights[before]
+}
+function startResize(section: Section, event: PointerEvent) {
+  const before = beforeSection(section)
+  if (!before || event.button !== 0) return
+  event.preventDefault()
+  measuredWeights()
+  resize = { pointer: event.pointerId, y: event.clientY, before, after: section, a: weights[before], b: weights[section] }
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+function moveResize(event: PointerEvent) {
+  if (resize?.pointer === event.pointerId) adjust(resize.before, resize.after, resize.a, resize.b, event.clientY - resize.y)
+}
+function endResize() { resize = null }
+function resizeByKey(section: Section, event: KeyboardEvent) {
+  const before = beforeSection(section)
+  if (!before || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+  event.preventDefault()
+  measuredWeights()
+  adjust(before, section, weights[before], weights[section], event.key === 'ArrowUp' ? -16 : 16)
+}
+function sectionPercent(section: Section) {
+  const before = beforeSection(section)
+  return before ? Math.round(100 * weights[before] / (weights[before] + weights[section])) : 50
+}
+onBeforeUnmount(() => { disposed = true; pathRevision++; gitRevision++; historyRevision++ })
 </script>
 
 <template>
-  <aside class="terminal-sidebar" aria-label="终端目录">
-    <div class="sidebar-header">
-      <span class="sidebar-title" data-sidebar-focus tabindex="-1">目录</span>
+  <aside class="terminal-sidebar" aria-label="终端目录与 Git" @keydown.esc="closeDetail">
+    <div class="sidebar-tabs">
+      <div class="sidebar-tablist" role="tablist" aria-label="终端侧栏" @keydown="onTabKey">
+        <button v-for="name in (['directory', 'git'] as const)" :id="`${windowId}-${name}-tab`" :key="name" type="button" role="tab" :aria-selected="tab === name" :aria-controls="`${windowId}-${name}`" :tabindex="tab === name ? 0 : -1" @click="selectTab(name)">
+          {{ name === 'directory' ? '目录' : 'Git' }}
+        </button>
+      </div>
       <button type="button" class="icon-button" title="关闭侧栏" aria-label="关闭侧栏" @click="emit('close')"><DesktopIcon name="close" :size="16" /></button>
     </div>
 
-    <div class="tab-panel">
+    <div v-show="tab === 'directory'" :id="`${windowId}-directory`" role="tabpanel" :aria-labelledby="`${windowId}-directory-tab`" class="tab-panel">
       <div class="toolbar">
         <button v-if="root" ref="rootMenuButton" type="button" class="path clip root-menu" :title="root" :aria-label="`根目录操作：${root}`" aria-haspopup="menu" :disabled="!directoryActive"
           @click="directoryContextMenu(null, $event)" @contextmenu="directoryContextMenu(null, $event)" @keydown="onDirectoryRowKey(null, $event)">{{ root }}</button>
         <span v-else class="path clip">终端目录</span>
-        <button type="button" class="icon-button" :title="folderLabel" :aria-label="folderLabel" :disabled="!canRead || reading || !!pendingPath || !!fileWrite || confirmingDelete" @click="emit('readDirectory')"><DesktopIcon name="terminal" :size="16" /></button>
+        <button type="button" class="icon-button" :title="folderLabel" :aria-label="folderLabel" :disabled="!canRead || reading || !!pendingPath || !!writingGroup || !!fileWrite || confirmingDelete" @click="emit('readDirectory')"><DesktopIcon name="terminal" :size="16" /></button>
         <button type="button" class="icon-button" title="全部折叠" aria-label="全部折叠" :disabled="!expanded.size" @click="expanded.clear(); cancelFileEdit()"><DesktopIcon name="collapse" :size="16" /></button>
         <button type="button" class="icon-button" title="显示隐藏项" aria-label="显示隐藏项" :aria-pressed="showHidden" @click="showHidden = !showHidden"><DesktopIcon name="eye" :size="16" /></button>
-        <button type="button" class="icon-button" title="刷新目录" aria-label="刷新目录" :disabled="!available || !root || !!pendingPath || refreshingDirectory || loadingDirs.size > 0 || !!fileWrite || confirmingDelete" @click="refreshDirectory"><DesktopIcon name="refresh" :size="16" /></button>
+        <button type="button" class="icon-button" title="刷新目录与 Git 状态" aria-label="刷新目录与 Git 状态" :disabled="!available || !root || !!pendingPath || refreshingDirectory || loadingDirs.size > 0 || !!fileWrite || confirmingDelete" @click="refreshDirectory"><DesktopIcon name="refresh" :size="16" /></button>
       </div>
       <p :id="`${windowId}-directory-status`" class="status-strip" :class="{ 'is-busy': directoryBusy, error: !directoryBusy && (fileFeedback ? fileFeedback.error : rootError) }" :title="directorySummary" role="status">{{ directorySummary }}</p>
       <div class="scroll-body" :aria-busy="directoryBusy">
@@ -438,6 +734,12 @@ onBeforeUnmount(() => { disposed = true; pathRevision++ })
                   @input="fileDraft.name = ($event.target as HTMLInputElement).value; fileDraft.error = ''" @keydown="onNameKey" @contextmenu.stop />
               </template>
               <button v-else type="button" class="icon-button row-action" :aria-label="`${entry.name}的更多操作`" title="更多操作" aria-haspopup="menu" :disabled="!directoryActive" @click="directoryContextMenu(entry, $event)"><DesktopIcon name="more" :size="14" /></button>
+              <template v-for="group in (['staged', 'unstaged'] as const)" :key="group">
+                <span v-if="statusByFile.get(entry.path)?.[group]" class="status-letter" :data-status="statusByFile.get(entry.path)?.[group]" :title="`${names[group]}：${gitStatusText(statusByFile.get(entry.path)?.[group] || '')}`">
+                  <span aria-hidden="true">{{ gitStatusSymbol(statusByFile.get(entry.path)?.[group]) }}</span>
+                  <span class="sr-only">{{ names[group] }}：{{ gitStatusText(statusByFile.get(entry.path)?.[group] || '') }}</span>
+                </span>
+              </template>
               <span v-if="loadingDirs.has(entry.path) && !refreshingDirectory" class="folder-loading" title="正在读取文件夹">
                 <DesktopIcon name="loader" :size="14" />
               </span>
@@ -459,6 +761,66 @@ onBeforeUnmount(() => { disposed = true; pathRevision++ })
       </div>
     </div>
 
+    <div v-show="tab === 'git'" :id="`${windowId}-git`" role="tabpanel" :aria-labelledby="`${windowId}-git-tab`" class="tab-panel git-panel">
+      <div class="toolbar">
+        <span class="clip path" :title="repo?.root">{{ repo?.branch || 'Git' }}</span>
+        <button type="button" class="icon-button" :title="treeMode ? '切换列表' : '切换目录树'" :aria-label="treeMode ? '切换列表' : '切换目录树'" :aria-pressed="treeMode" @click="treeMode = !treeMode"><DesktopIcon :name="treeMode ? 'list' : 'tree'" :size="16" /></button>
+        <button type="button" class="icon-button" title="刷新 Git 状态与历史" aria-label="刷新 Git 状态与历史" :disabled="!available || !root || !!pendingPath || gitLoading || !!writingGroup" @click="refreshGit(true)"><DesktopIcon name="refresh" :size="16" /></button>
+      </div>
+      <p v-show="gitOverview" :id="`${windowId}-git-status`" class="status-strip" :class="{ 'is-busy': gitLoading || pendingPath, error: gitError }" :title="gitOverview" role="status">{{ gitOverview }}</p>
+      <div v-if="repo" class="git-sections">
+        <section v-for="section in sections" :key="section" class="git-section" :aria-label="names[section]" :style="{ flexGrow: collapsed[section] ? 0 : weights[section] }">
+          <div class="group-heading">
+            <div v-if="beforeSection(section)" class="group-resize" role="separator" aria-orientation="horizontal" aria-label="调整相邻 Git 区块高度" :aria-valuenow="sectionPercent(section)" tabindex="0" @pointerdown="startResize(section, $event)" @pointermove="moveResize" @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize" @keydown="resizeByKey(section, $event)" />
+            <button type="button" class="group-toggle" :aria-expanded="!collapsed[section]" :aria-controls="`${windowId}-git-${section}`" @click="toggleSection(section)">
+              <DesktopIcon name="chevron" :size="14" :class="{ side: collapsed[section] }" />
+              {{ names[section] }}
+            </button>
+            <template v-if="section !== 'history'">
+              <button v-if="selected[section].size > 1" type="button" class="icon-button" :title="`${verbs[section]}选中项`" :aria-label="`${verbs[section]}选中项`" :disabled="!actionable" @click="changeIndex(section, { kind: 'files', paths: [...selected[section]] })"><DesktopIcon name="check" :size="16" /></button>
+              <button type="button" class="icon-button" :title="`${verbs[section]}全部`" :aria-label="`${verbs[section]}全部`" :disabled="!actionable || !entries[section].some(entry => entry.actionable)" @click="changeIndex(section, { kind: 'group' })"><DesktopIcon :name="actionIcon(section)" :size="16" /></button>
+            </template>
+          </div>
+          <p :id="`${windowId}-git-${section}-status`" class="status-strip" :class="{ 'is-busy': sectionBusy(section), error: sectionError(section) }" role="status">{{ sectionSummary(section) }}</p>
+          <div v-show="!collapsed[section]" :id="`${windowId}-git-${section}`" :ref="el => setBody(section, el)" class="scroll-body group-body" :aria-busy="sectionBusy(section)" @scroll.passive="section === 'history' && scrollHistory($event)">
+            <template v-if="section === 'history'">
+              <ul class="tree-list" aria-label="提交历史">
+                <li v-for="commit in commits" :key="commit.hash" @pointerleave="hideDetail(commit)">
+                  <button type="button" class="row commit-row" :aria-describedby="detail?.hash === commit.hash ? `${windowId}-commit-detail` : undefined" @pointerenter="showDetail(commit)" @focus="showDetail(commit)" @blur="hideDetail(commit)" @click="toggleDetail(commit)">
+                    <span class="clip">{{ commit.title || '无标题提交' }}</span><time :datetime="commit.time">{{ commitTime(commit.time) }}</time>
+                  </button>
+                </li>
+              </ul>
+              <div v-if="nextOffset !== null" class="history-footer">
+                <button type="button" :disabled="!available || historyLoading || !!pendingPath" @click="loadHistory">{{ historyError ? '重试' : commits.length ? '加载更多' : '加载历史' }}</button>
+              </div>
+            </template>
+            <template v-else>
+              <ul v-if="rows[section].length" class="tree-list" :aria-label="names[section]">
+                <li v-for="row in rows[section]" :key="`${row.entry ? 'file' : 'dir'}:${row.path}`" class="row git-row" :class="{ selected: selected[section].has(row.path) }" :style="{ paddingInlineStart: `${8 + row.depth * 12}px` }">
+                  <button type="button" class="row-main" :title="gitAbsolutePath(repo.root, row.path)" :aria-expanded="row.entry ? undefined : !closedFolders[section].has(row.path)" :aria-pressed="row.entry ? selected[section].has(row.path) : undefined" @click="selectGit(section, row, $event)">
+                    <DesktopIcon v-if="!row.entry" name="chevron" :size="12" :class="{ side: closedFolders[section].has(row.path) }" />
+                    <DesktopIcon v-if="treeMode" :name="row.entry ? 'file' : 'folder'" :size="15" />
+                    <span class="git-file-label">
+                      <span class="clip">{{ row.name }}</span>
+                      <span v-if="row.parentName" class="clip git-parent-name">{{ row.parentName }}</span>
+                    </span>
+                    <span v-if="row.entry" class="sr-only">{{ gitStatusText(row.entry[section] || '') }}</span>
+                  </button>
+                  <button type="button" class="icon-button row-action" :title="row.actionable ? `${verbs[section]} ${row.name}` : '冲突、子模块或嵌套仓库请在终端处理'" :aria-label="`${verbs[section]} ${row.name}`" :disabled="!actionable || !row.actionable" @click="changeIndex(section, row.entry ? { kind: 'files', paths: [row.path] } : { kind: 'folder', path: row.path })"><DesktopIcon :name="actionIcon(section)" :size="14" /></button>
+                  <span v-if="row.entry" class="status-letter" :data-status="row.entry[section]" :title="gitStatusText(row.entry[section] || '')" aria-hidden="true">{{ gitStatusSymbol(row.entry[section]) }}</span>
+                </li>
+              </ul>
+            </template>
+          </div>
+        </section>
+      </div>
+      <div v-if="detail" :id="`${windowId}-commit-detail`" class="commit-detail" :class="{ pinned: pinnedDetail }" :role="pinnedDetail ? 'region' : 'tooltip'" aria-label="提交详情">
+        <button v-if="pinnedDetail" type="button" class="icon-button detail-close" aria-label="关闭提交详情" @click="closeDetail"><DesktopIcon name="close" :size="15" /></button>
+        <strong>{{ detail.title || '无标题提交' }}</strong><div>{{ detail.author }} · {{ detail.time }}</div><code>{{ detail.hash }}</code>
+        <pre>{{ detail.message }}</pre>
+      </div>
+    </div>
   </aside>
 </template>
 
@@ -468,15 +830,27 @@ onBeforeUnmount(() => { disposed = true; pathRevision++ })
   --status-height: 24px;
   --row-min-height: 24px;
   --section-border: color-mix(in srgb, var(--color-border), var(--color-text-secondary) 60%);
+  --git-add-fg: #00551e;
+  --git-modify-fg: #812d00;
+  --git-delete-fg: #970021;
+  --git-type-fg: #1e3a8a;
   position: relative; height: 100%; min-width: 0; display: flex; flex-direction: column;
   background: var(--color-surface); color: var(--color-text); font-size: 12px;
 }
-.sidebar-header, .toolbar { display: flex; align-items: center; min-height: var(--heading-height); min-width: 0; flex-shrink: 0; }
-.sidebar-header, .toolbar { padding-inline: 4px; gap: 4px; }
-.sidebar-header { padding-inline-start: 8px; border-bottom: 1px solid var(--section-border); background: var(--color-background-soft); }
-.sidebar-title { flex: 1; font-weight: 700; }
+:global(.dark .terminal-sidebar) {
+  --git-add-fg: #57f59a;
+  --git-modify-fg: #ffca3d;
+  --git-delete-fg: #ff98a3;
+  --git-type-fg: #bfdbfe;
+}
+.sidebar-tabs, .toolbar, .group-heading { display: flex; align-items: center; min-height: var(--heading-height); min-width: 0; flex-shrink: 0; }
+.sidebar-tabs, .toolbar, .group-heading { padding-inline: 4px; gap: 4px; }
+.sidebar-tabs { padding-inline-start: 8px; border-bottom: 1px solid var(--section-border); background: var(--color-background-soft); }
+.sidebar-tablist { display: flex; flex: 1; min-width: 0; align-self: stretch; }
 button { font: inherit; color: inherit; }
-.icon-button, .row-main, .row, .root-menu { border: 0; border-radius: 4px; background: transparent; }
+.icon-button, .row-main, .group-toggle, .row, .root-menu { border: 0; border-radius: 4px; background: transparent; }
+.sidebar-tablist button { padding: 4px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; cursor: pointer; color: var(--color-text-secondary); }
+.sidebar-tablist button[aria-selected='true'] { border-bottom-color: var(--color-accent); color: var(--color-heading); font-weight: 700; }
 .icon-button[aria-pressed=true], .selected { background: var(--color-accent-soft); }
 .icon-button { width: 26px; min-width: 26px; min-height: 26px; display: grid; place-items: center; padding: 0; cursor: pointer; }
 .icon-button:disabled { cursor: default; opacity: .52; }
@@ -501,35 +875,60 @@ button:focus-visible, [role=separator]:focus-visible { outline: 2px solid var(--
 .row { width: 100%; min-width: 0; min-height: var(--row-min-height); display: flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; border-radius: 0; text-align: start; }
 .row:hover, .row:focus-within { background: var(--color-accent-soft); }
 .row .clip, .row-main { flex: 1; }
-.row svg svg { flex: none; }
-.tree-row, .row-main { cursor: pointer; }
+.row svg, .group-toggle svg { flex: none; }
+.tree-row, .row-main, .group-toggle, .commit-row { cursor: pointer; }
 .edit-name { flex: 1; min-width: 0; min-height: var(--row-min-height); padding: 0 4px; font: inherit; color: inherit; background: var(--color-background); border: 1px solid var(--color-border-hover); border-radius: 4px; }
 .edit-name:focus { outline: 1px solid var(--color-accent); outline-offset: -1px; }
 .side { transform: rotate(-90deg); }
-.folder-loading { flex: none; min-width: 18px; text-align: center; }
+.folder-loading, .status-letter { flex: none; min-width: 18px; text-align: center; }
 .folder-loading { display: inline-flex; align-items: center; justify-content: center; color: var(--color-accent); }
+.status-letter { font-weight: 400; }
+.status-letter[data-status='D'], .status-letter[data-status='!'] { color: var(--git-delete-fg); }
+.status-letter[data-status='A'], .status-letter[data-status='?'] { color: var(--git-add-fg); }
+.status-letter[data-status='M'] { color: var(--git-modify-fg); }
+.status-letter[data-status='T'] { color: var(--git-type-fg); }
 .error { background: var(--color-state-danger-bg); color: var(--color-state-danger-fg); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.note { margin: 0; padding: 4px 8px; overflow-wrap: anywhere; }
+.note, .history-footer { margin: 0; padding: 4px 8px; overflow-wrap: anywhere; }
+.git-sections { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.git-section { display: flex; flex-direction: column; flex: 1 0 calc(var(--heading-height) + var(--status-height)); }
+.group-heading { position: relative; border-top: 1px solid var(--section-border); }
+.group-resize { position: absolute; z-index: 1; inset: -3px 0 auto; height: 7px; cursor: row-resize; touch-action: none; }
+.group-toggle { flex: 1; align-self: stretch; display: flex; align-items: center; min-width: 0; text-align: start; gap: 4px; padding: 0 4px; font-weight: 600; }
+time { color: var(--color-text-secondary); font-weight: 400; flex: none; font-variant-numeric: tabular-nums; }
+.group-body { overscroll-behavior: contain; }
+.git-row { gap: 0; }
+.git-row > :is(.row-action, .status-letter) { margin-inline-start: 4px; }
 .icon-button.row-action { width: var(--row-min-height); min-width: var(--row-min-height); min-height: var(--row-min-height); }
 .row-main { padding: 0; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: var(--row-min-height); text-align: start; }
+.git-file-label { display: flex; align-items: baseline; gap: 4px; flex: 1; min-width: 0; }
+.git-file-label > .clip { flex: 0 1 auto; }
+.git-parent-name { max-inline-size: 40%; color: var(--color-text-muted); font-size: 11px; }
+.commit-row time { font-size: 11px; }
+.history-footer { display: grid; gap: 4px; justify-items: start; }
+.history-footer button { border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-background-soft); padding: 4px 8px; cursor: pointer; }
+.commit-detail { position: absolute; z-index: 2; inset: auto 8px 8px; max-height: min(60%, 300px); padding: 8px; overflow: auto; overflow-wrap: anywhere; pointer-events: none; border: 1px solid var(--color-border-hover); border-radius: 8px; background: var(--color-surface); box-shadow: var(--color-card-shadow); }
+.commit-detail.pinned { pointer-events: auto; }
+.commit-detail pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; }
+.detail-close { float: right; }
 @media (prefers-reduced-motion: no-preference) {
   .folder-loading svg { animation: terminal-folder-spin 1s linear infinite; }
   @keyframes terminal-folder-spin { to { transform: rotate(360deg); } }
 }
 @media (hover: hover) and (pointer: fine) {
   @media not (any-pointer: coarse) {
-    .tree-row:not(:hover, :focus-within, .selected) > .row-action {
+    :is(.git-row, .tree-row):not(:hover, :focus-within, .selected) > .row-action {
       width: 0; min-width: 0; margin-inline-start: 0; overflow: hidden; opacity: 0; pointer-events: none;
     }
   }
 }
 @media (any-pointer: coarse), (pointer: coarse) {
   .terminal-sidebar { --heading-height: 44px; }
-  .icon-button { min-height: 44px; }
+  .group-toggle, .icon-button, .history-footer button { min-height: 44px; }
   .icon-button { width: 44px; min-width: 44px; }
   .toolbar { flex-wrap: wrap; }
   .toolbar .path { flex-basis: 100%; }
+  .group-resize { height: 10px; }
 }
 @media (pointer: coarse) {
   .terminal-sidebar { --row-min-height: 44px; }

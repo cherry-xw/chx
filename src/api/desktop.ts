@@ -770,6 +770,47 @@ export function closeTerminalSession(
   )
 }
 
+export interface TerminalGitEntry {
+  path: string
+  staged: string | null
+  unstaged: string | null
+  actionable: boolean
+}
+export interface TerminalGitRepository {
+  root: string
+  branch: string
+  head: string | null
+  version: string
+  entries: TerminalGitEntry[]
+}
+export interface TerminalGitCommit {
+  hash: string
+  time: string
+  author: string
+  title: string
+  message: string
+}
+export type TerminalGitScope = { kind: 'group' } | { kind: 'folder'; path: string } | { kind: 'files'; paths: string[] }
+export type TerminalGitAction = 'stage' | 'unstage'
+
+export function getTerminalGitStatus(desktopId: string, connectionId: string, cwd: string, context: DesktopRequestContext) {
+  return requestDesktopJson<{ repository: TerminalGitRepository | null }>(`/connections/${connectionId}/git/status`, {
+    method: 'POST', desktopId, context, body: { cwd }
+  })
+}
+export function updateTerminalGitIndex(desktopId: string, connectionId: string,
+  body: { cwd: string; root: string; version: string; action: TerminalGitAction; scope: TerminalGitScope }, context: DesktopRequestContext) {
+  return requestDesktopJson<{ repository: TerminalGitRepository | null }>(`/connections/${connectionId}/git/index`, {
+    method: 'POST', desktopId, context, body
+  })
+}
+export function getTerminalGitHistory(desktopId: string, connectionId: string,
+  body: { cwd: string; root: string; head: string | null; offset: number }, context: DesktopRequestContext) {
+  return requestDesktopJson<{ commits: TerminalGitCommit[]; nextOffset: number | null }>(`/connections/${connectionId}/git/history`, {
+    method: 'POST', desktopId, context, body
+  })
+}
+
 // ==================== Files & Transfers ====================
 
 export function getFileShortcuts(desktopId: string, connectionId: string) {
