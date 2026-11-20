@@ -52,6 +52,7 @@ deploy不安装依赖、不首次配置systemd/nginx，也不重启独立桌面�
 
 ## 4. 故障、备份与恢复
 
+- Git 页提示接口未匹配：先对比回环 `127.0.0.1:4010` 与线上 HTTPS 的同一路径 `POST /api/desktop/connections/route-check/git/status`。发送空 JSON，不带 Authorization、Cookie 或 `X-Desktop-ID`；命中当前路由时返回 `400 INVALID_INPUT`（字段 `X-Desktop-ID`），在鉴权和 SSH 执行前结束。回环返回路由兜底 404 时，核对 systemd `ExecStart` 指向的发布目录及启动时间；若只有 HTTPS 404，查反代路径与上游。若两处均命中但页面仍失败，从 Network 核对页面实际请求的方法、地址及响应 JSON，不索取凭据。发布包含新路由不等于进程已加载，见[独立服务更新流程](#11-实际发布与后续更新)；本机模式另核宿主核心和在用扩展。不要重发 Git 写操作或改用交互终端绕过。
 - 数据库备份：仅在取得具体备份授权后执行；停止桌面进程后备份 SQLite 及必要 WAL/SHM，或用 SQLite 一致性 backup API，不在运行中只复制主 db。保留档案、信任、任务和临时文件台账，不复制 Token/SSH 凭据；发布本身不意味着允许随意备份。
 - 文件保存/上传出现 unknown：重新连接同一目标，重新 stat/读取内容核对；不凭 HTTP 超时自动重传。只清理台账登记且属于该目标/账号的临时文件，保留原错误与 cleanupPending。
 - 网络 unknown：保留原浏览器站点会话，重连**同一指纹/账号/主机/端口**，在任务中心核对 checkpoint；仍存在时选择确认或回滚，已不存在时先经独立通道核对现状，再显式人工收口。该操作只解除互斥，任务仍 unknown，不表示回滚或保存成功。

@@ -138,6 +138,12 @@ DirectoryPage增加`directoryCounts={totalCount,fileCount,directoryCount,otherCo
 
 任务查询/取消默认要求原desktopId和connectionId。网络切换导致新连接的有限例外：同一userId+sid，明确提交旧operationId及新connectionId，服务端核target fingerprint+host+port+username一致后才允许reconcile/confirm/rollback；不会向新目标重放旧动作。
 
+### 终端 Git API
+
+均为 `POST /connections/:id/git/{status,index,history}`，要求本桌面和连接的原有身份。服务只运行固定 Git 操作（远端普通账号、无 PTY）；路径是数据，不能指定任意命令或选项。`status` 接受 `{cwd}`（绝对路径），返回 `{repository: null}` 或 `{repository: {root, branch, head, version, entries}}`；`head` 未创建时为 `null`，条目分别包含 `path`（根目录相对路径）、`staged`、`unstaged` 和该条目是否可操作；状态两列可以同时存在。忽略项不纳入，重命名按删除和新增呈现；冲突项与子模块只显示不从侧栏修改。Git 不可用、权限错误与非仓库分开处理。
+
+`index` 接受 `{cwd, root, version, action, scope}`：`action` 为 `stage` / `unstage`；`scope` 为 `{kind:"group"}`、`{kind:"folder",path:"src"}` 或 `{kind:"files",paths:["src/main.ts"]}`。服务核对当前仓库及状态版本，只作用于匹配的文件路径；取状态或版本已变化时不猜测目标。成功返回与 `status` 相同的最新快照；未知结果不自动重放，先刷新。`history` 接受 `{cwd,root,head,offset}`，`head` 为打开该历史时的提交哈希（无提交给 `null`），从该锚点读取固定页，返回 `{commits,nextOffset}`，无下一页时 `nextOffset:null`。不会访问远程仓库。输出、请求大小、执行时间和并发受限，超过上限报错而不是展示截断的状态。
+
 ## 5. 系统API
 
 | 方法与路径 | 请求 | 成功data |
