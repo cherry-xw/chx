@@ -26,6 +26,7 @@ const store = useDesktopStore()
 const router = useRouter()
 const center = ref<HTMLElement | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
+const quickActionsEl = ref<HTMLElement | null>(null)
 const movingTileId = ref<TileId | null>(null)
 const expandedUnavailableTile = ref<TileId | null>(null)
 const sortableTiles = computed({
@@ -90,8 +91,8 @@ async function positionMenu() {
 }
 
 watch(
-  () => [contextMenu.value.visible, contextMenu.value.x, contextMenu.value.y, contextMenu.value.items] as const,
-  async ([visible]) => {
+  contextMenu,
+  async ({ visible }) => {
     activeSubmenuId.value = null
     if (!visible) return
     if (desktopModalActive.value || store.activeChallenge) {
@@ -117,7 +118,7 @@ watch(() => desktopModalActive.value || !!store.activeChallenge, (active) => {
 })
 
 function handleMenuKeydown(event: KeyboardEvent) {
-  if (!contextMenu.value.visible) return
+  if (!contextMenu.value.visible || event.isComposing) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -126,15 +127,20 @@ function handleMenuKeydown(event: KeyboardEvent) {
   }
   const buttons = Array.from(menuEl.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || [])
   if (!buttons.length) return
-  const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement)
-  if (event.key === 'ArrowDown') {
+  const current = document.activeElement as HTMLButtonElement
+  const quickActions = buttons.filter(button => quickActionsEl.value?.contains(button))
+  const quickIndex = quickActions.indexOf(current)
+  if (quickIndex !== -1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault()
-    const next = currentIdx < 0 ? 0 : (currentIdx + 1) % buttons.length
-    buttons[next]?.focus()
-  } else if (event.key === 'ArrowUp') {
+    const step = event.key === 'ArrowLeft' ? -1 : 1
+    quickActions[(quickIndex + step + quickActions.length) % quickActions.length]?.focus()
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
-    const prev = currentIdx <= 0 ? buttons.length - 1 : currentIdx - 1
-    buttons[prev]?.focus()
+    // Treat the icon strip as one row when moving vertically.
+    const rows = buttons.filter(button => button === quickActions[0] || !quickActions.includes(button))
+    const currentIdx = quickIndex === -1 ? rows.indexOf(current) : 0
+    const next = event.key === 'ArrowDown' ? (currentIdx + 1) % rows.length : (currentIdx <= 0 ? rows.length - 1 : currentIdx - 1)
+    rows[next]?.focus()
   }
 }
 
@@ -659,6 +665,30 @@ onBeforeUnmount(() => {
     @contextmenu.prevent
   >
     <div v-if="contextMenu.title" class="context-menu-title">{{ contextMenu.title }}</div>
+    <template v-if="contextMenu.quickActions?.length">
+      <div
+        ref="quickActionsEl"
+        class="context-menu-quick-actions"
+        role="group"
+        aria-label="常用文件操作"
+        @mouseenter="activeSubmenuId = null"
+      >
+        <button
+          v-for="item in contextMenu.quickActions"
+          :key="item.id"
+          type="button"
+          role="menuitem"
+          class="context-menu-item context-menu-quick-action"
+          :class="{ 'is-danger': item.danger }"
+          :disabled="item.disabled"
+          :aria-label="item.label"
+          :aria-description="item.disabled ? item.disabledReason : undefined"
+          :title="item.disabled && item.disabledReason ? `${item.label}：${item.disabledReason}` : item.label"
+          @click="runMenuItem(item)"
+        ><DesktopIcon :name="item.icon" :size="18" /></button>
+      </div>
+      <div v-if="contextMenu.items.length" class="context-menu-divider" role="separator" />
+    </template>
     <template v-for="item in contextMenu.items" :key="item.id">
       <div
         class="context-menu-item-wrap"
@@ -1127,6 +1157,29 @@ onBeforeUnmount(() => {
   opacity: 0.55;
 }
 
+.context-menu-quick-actions {
+  --quick-action-size: 34px;
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 2px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.context-menu-quick-action {
+  justify-content: center;
+  width: var(--quick-action-size);
+  min-height: var(--quick-action-size);
+  padding: 0;
+  outline-offset: -2px;
+}
+
+.context-menu-quick-action.is-danger:hover:not(:disabled) {
+  background: var(--color-state-danger-bg);
+  color: var(--color-state-danger-fg);
+}
+
 .menu-check {
   width: 16px;
   height: 16px;
@@ -1180,5 +1233,6 @@ onBeforeUnmount(() => {
 
 @media (pointer: coarse) {
   .context-menu-item { min-height: 44px; }
+  .context-menu-quick-actions { --quick-action-size: 44px; }
 }
 </style>

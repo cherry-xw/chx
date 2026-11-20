@@ -194,6 +194,39 @@ test('menu arrows skip disabled items, Escape restores the trigger, outside clic
   assert.equal(globalThis.document.activeElement.props['aria-label'], 'trigger')
 })
 
+test('quick actions are a named icon-only row with horizontal navigation and the existing action lifecycle', async t => {
+  const f = await mount(t)
+  const calls = []
+  const action = (id, label, extra = {}) => ({ id, icon: id, label, action() { calls.push(id); assert.equal(useDesktopContextMenu().value.visible, false) }, ...extra })
+  const paste = action('paste', '粘贴', { disabled: true, disabledReason: '文件剪贴板为空' })
+  const quickActions = [action('copy', '复制'), paste, action('cut', '剪切'), action('trash', '删除', { danger: true }), action('rename', '重命名')]
+  await f.open({ quickActions, items: [{ id: 'properties', label: '属性', action() {} }] })
+  const menu = f.byClass('desktop-context-menu')
+  const row = f.byClass('context-menu-quick-actions')
+  assert.equal(row.props.role, 'group')
+  assert.deepEqual(walk(row).filter(node => node.tag === 'button').map(node => [node.props['aria-label'], text(node)]), quickActions.map(item => [item.label, '']))
+  assert.equal(f.button('粘贴').props.title, '粘贴：文件剪贴板为空')
+  assert.equal(f.button('粘贴').props['aria-description'], '文件剪贴板为空')
+  assert.equal(f.button('复制').props.title, '复制')
+  await f.button('粘贴').props.onClick()
+  assert.deepEqual(calls, [])
+  const focus = () => globalThis.document.activeElement.props['aria-label'] || text(globalThis.document.activeElement)
+  const key = key => menu.props.onKeydown(event(menu, { key }))
+  assert.equal(focus(), '复制')
+  key('ArrowRight'); assert.equal(focus(), '剪切')
+  key('ArrowLeft'); assert.equal(focus(), '复制')
+  key('ArrowLeft'); assert.equal(focus(), '重命名')
+  key('ArrowDown'); assert.equal(focus(), '属性')
+  key('ArrowUp'); assert.equal(focus(), '复制')
+  await f.button('删除').props.onClick(); await turn()
+  assert.deepEqual(calls, ['trash'])
+  assert.equal(Boolean(f.byClass('desktop-context-menu')), false)
+  await f.open({ quickActions: [paste], items: [] })
+  assert.equal(Boolean(f.byClass('context-menu-quick-actions')), true)
+  await f.open()
+  assert.equal(Boolean(f.byClass('context-menu-quick-actions')), false)
+})
+
 test('menu actions run once after dismissal and empty item sets close the current surface', async t => {
   const f = await mount(t)
   let actions = 0

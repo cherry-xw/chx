@@ -1,4 +1,10 @@
-import { readRemoteTextFile, type DesktopRequestContext } from '@/api/desktop'
+import { readRemoteTextFile, statRemotePath, type DesktopRequestContext } from '@/api/desktop'
+
+export async function statFileOpenTarget(desktopId: string, connectionId: string, path: string, context: DesktopRequestContext) {
+  const entry = await statRemotePath(desktopId, connectionId, path, context)
+  if (entry.brokenLink) throw new Error('符号链接目标不存在')
+  return { entry, kind: entry.targetKind || entry.kind, path: entry.resolvedPath || entry.path }
+}
 
 export function fileViewer(path: string): 'editor' | 'viewer' | null {
   const name = path.split('/').pop() || ''

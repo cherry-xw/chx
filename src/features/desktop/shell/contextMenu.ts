@@ -14,11 +14,16 @@ export interface DesktopContextMenuItem {
   action?: () => unknown | Promise<unknown>
 }
 
+export type DesktopContextMenuQuickAction = Pick<DesktopContextMenuItem,
+  'id' | 'label' | 'disabled' | 'disabledReason' | 'danger' | 'action'
+> & { icon: string }
+
 export interface DesktopContextMenuState {
   visible: boolean
   x: number
   y: number
   title?: string
+  quickActions?: DesktopContextMenuQuickAction[]
   items: DesktopContextMenuItem[]
   returnFocusEl: HTMLElement | null
 }
@@ -40,10 +45,11 @@ export function openDesktopContextMenu(options: {
   x: number
   y: number
   title?: string
+  quickActions?: DesktopContextMenuQuickAction[]
   items: DesktopContextMenuItem[]
   returnFocusEl?: HTMLElement | null
 }) {
-  if (!options.items.length) {
+  if (!options.items.length && !options.quickActions?.length) {
     closeDesktopContextMenu()
     return
   }
@@ -58,6 +64,7 @@ export function openDesktopContextMenu(options: {
     x: options.x,
     y: options.y,
     title: options.title,
+    quickActions: options.quickActions,
     items: options.items,
     returnFocusEl: active
   }

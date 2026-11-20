@@ -12,9 +12,10 @@ import { sharedDesktopRuntime } from '@/features/desktop/runtime/DesktopRuntime'
 import { useDesktopStore } from '@/stores/desktop'
 import { useDesktopUploadsStore } from '@/stores/desktopUploads'
 import { desktopMessageBox as ElMessageBox } from '../shell/desktopDialogs'
-import { openDesktopContextMenu, type DesktopContextMenuItem } from '../shell/contextMenu'
+import { openDesktopContextMenu, type DesktopContextMenuItem, type DesktopContextMenuQuickAction } from '../shell/contextMenu'
 import DesktopIcon from '../shell/DesktopIcon.vue'
-import { fileViewer, resolveFileOpen } from './fileTypes'
+import { fileViewer, resolveFileOpen, statFileOpenTarget } from './fileTypes'
+import { fileOpenWithMenu } from './fileMenu'
 import { fileIcon, fileKindLabel, formatFileMode, formatFileSize } from './filePresentation'
 import { defaultFileShortcuts, fileSessionFor, sortFileEntries, type DirectorySnapshot, type FileSortKey } from './fileSession'
 
@@ -118,12 +119,13 @@ const primaryShortcuts = computed(() => shortcuts.value.filter((s) => s.kind !==
 const homeShortcut = computed(() => primaryShortcuts.value.find((s) => s.kind === 'home' || s.id === 'home') || null)
 const childShortcuts = computed(() => primaryShortcuts.value.filter((s) => s.kind !== 'home' && s.id !== 'home'))
 const homeChildrenExpanded = ref(true)
-const canPaste = computed(
-  () =>
-    canWrite.value &&
-    !!store.fileClipboard &&
-    store.fileClipboard.connectionId === store.activeConnection?.connectionId
-)
+const pasteBlockedReason = computed(() => {
+  if (!canWrite.value) return '当前目录暂不可写'
+  if (!store.fileClipboard) return '文件剪贴板为空'
+  if (store.fileClipboard.connectionId !== store.activeConnection?.connectionId) return '文件剪贴板内容来自其他连接'
+  return undefined
+})
+const canPaste = computed(() => !pasteBlockedReason.value)
 const directorySummary = computed(() => {
   if (busy.value) return '读取中…'
   if (!counts.value) return '统计待更新'
@@ -340,11 +342,8 @@ async function open(entry: FileEntryDto, forcedApp?: 'editor' | 'viewer' | 'prop
   const connectionId = store.activeConnection.connectionId
   const navigationRequest = requestSeq
   try {
-    const current = await statRemotePath(store.desktopId, connectionId, entry.path, context)
+    const { entry: current, kind, path: target } = await statFileOpenTarget(store.desktopId, connectionId, entry.path, context)
     if (!canReadConnection(connectionId) || navigationRequest !== requestSeq) return
-    if (current.brokenLink) throw new Error('符号链接目标不存在')
-    const kind = current.targetKind || current.kind
-    const target = current.resolvedPath || current.path
     if (kind === 'directory' && !forcedApp) {
       await load(target)
     } else if (kind === 'file') {
@@ -731,25 +730,7 @@ function openEntryContextMenu(event: MouseEvent | KeyboardEvent, entry: FileEntr
       }
     })
   } else if (isFile && !entry.unsupportedName) {
-    items.push({
-      id: 'entry-open-with',
-      label: '打开方式',
-      icon: 'files',
-      children: [
-        {
-          id: 'entry-open-editor',
-          label: '文本编辑器',
-          icon: 'editor',
-          action: () => open(entry, 'editor')
-        },
-        {
-          id: 'entry-open-viewer',
-          label: '图片查看器',
-          icon: 'viewer',
-          action: () => open(entry, 'viewer')
-        }
-      ]
-    })
+    items.push(fileOpenWithMenu(['editor', 'viewer'] as const, app => open(entry, app)))
     items.push({
       id: 'entry-download',
       label: '下载到本地',
@@ -761,66 +742,58 @@ function openEntryContextMenu(event: MouseEvent | KeyboardEvent, entry: FileEntr
     items[items.length - 1].dividerAfter = true
   }
 
-  items.push(
+  const nameReason = entry.unsupportedName ? '文件名编码无法无损表示' : undefined
+  const writeReason = nameReason || (!canWrite.value ? '当前目录暂不可写' : undefined)
+  const quickActions: DesktopContextMenuQuickAction[] = [
     {
       id: 'entry-copy',
       label: '复制',
       icon: 'copy',
-      disabled: !!entry.unsupportedName,
+      disabled: !!nameReason,
+      disabledReason: nameReason,
       action: () => handleCopyEntry(entry)
     },
+    pasteMenuAction('entry-paste-into', entry.resolvedPath || entry.path, isDir ? nameReason : '只能粘贴到文件夹'),
     {
       id: 'entry-cut',
       label: '剪切',
       icon: 'cut',
-      disabled: !!entry.unsupportedName || !canWrite.value,
+      disabled: !!writeReason,
+      disabledReason: writeReason,
       action: () => handleCutEntry(entry)
     },
-    {
-      id: 'entry-rename',
-      label: '重命名',
-      icon: 'encoding',
-      disabled: !!entry.unsupportedName || !canWrite.value,
-      dividerAfter: !isDir,
-      action: () => beginRename(entry)
-    }
-  )
-
-  if (isDir) {
-    items.push({
-      id: 'entry-paste-into',
-      label: '粘贴',
-      icon: 'paste',
-      disabled: !canPaste.value || !!entry.unsupportedName,
-      dividerAfter: true,
-      action: () => handlePasteToDirectory(entry.resolvedPath || entry.path)
-    })
-  }
-
-  items.push(
     {
       id: 'entry-delete',
       label: '删除',
       icon: 'trash',
       danger: true,
-      disabled: !!entry.unsupportedName || !canWrite.value,
-      dividerAfter: true,
+      disabled: !!writeReason,
+      disabledReason: writeReason,
       action: () => handleDeleteEntry(entry)
     },
     {
-      id: 'entry-props',
-      label: '属性',
-      icon: 'viewer',
-      disabled: !!entry.unsupportedName,
-      action: () => {
-        store.openAppWindow('properties', { path: entry.path, entry })
-      }
+      id: 'entry-rename',
+      label: '重命名',
+      icon: 'rename',
+      disabled: !!writeReason,
+      disabledReason: writeReason,
+      action: () => beginRename(entry)
     }
-  )
+  ]
+  items.push({
+    id: 'entry-props',
+    label: '属性',
+    icon: 'viewer',
+    disabled: !!entry.unsupportedName,
+    action: () => {
+      store.openAppWindow('properties', { path: entry.path, entry })
+    }
+  })
 
   openFileContextMenu({
     ...menuPoint(event),
     title: entry.name,
+    quickActions,
     items,
     returnFocusEl: event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   })
@@ -850,14 +823,6 @@ async function openShortcutContextMenu(event: MouseEvent, dir: ShortcutDirectory
       }
     },
     {
-      id: `shortcut-paste-${dir.id}`,
-      label: '粘贴',
-      icon: 'paste',
-      disabled: !targetPath || !canPaste.value,
-      dividerAfter: true,
-      action: () => handlePasteToDirectory(targetPath)
-    },
-    {
       id: `shortcut-props-${dir.id}`,
       label: '属性',
       icon: 'viewer',
@@ -868,9 +833,15 @@ async function openShortcutContextMenu(event: MouseEvent, dir: ShortcutDirectory
   openFileContextMenu({
     ...point,
     title: dir.label,
+    quickActions: [pasteMenuAction(`shortcut-paste-${dir.id}`, targetPath, targetPath ? undefined : '目录路径不可用')],
     items,
     returnFocusEl
   })
+}
+
+function pasteMenuAction(id: string, targetPath: string, targetReason?: string): DesktopContextMenuQuickAction {
+  const disabledReason = targetReason ?? pasteBlockedReason.value
+  return { id, label: '粘贴', icon: 'paste', disabled: !!disabledReason, disabledReason, action: () => handlePasteToDirectory(targetPath) }
 }
 
 function menuPoint(event: MouseEvent | KeyboardEvent) {
@@ -885,11 +856,17 @@ function menuPoint(event: MouseEvent | KeyboardEvent) {
 function openFileContextMenu(options: Parameters<typeof openDesktopContextMenu>[0]) {
   const currentSession = session.value, request = requestSeq
   const current = () => canReadConnection() && currentSession === session.value && request === requestSeq
+  const bindAction = (item: DesktopContextMenuItem) => item.action
+    ? () => { if (current() && !item.disabled) return item.action?.() }
+    : undefined
   const bind = (item: DesktopContextMenuItem): DesktopContextMenuItem => ({ ...item,
     children: item.children?.map(bind),
-    action: item.action ? () => { if (current() && !item.disabled) return item.action?.() } : undefined
+    action: bindAction(item)
   })
-  openDesktopContextMenu({ ...options, items: options.items.map(bind) })
+  openDesktopContextMenu({ ...options,
+    quickActions: options.quickActions?.map(item => ({ ...item, action: bindAction(item) })),
+    items: options.items.map(bind)
+  })
 }
 async function openDirectoryProperties(targetPath: string | null) {
   if (!targetPath || !store.desktopId || !store.activeConnection || !canReadConnection()) return
@@ -923,14 +900,6 @@ function openBlankContextMenu(event: MouseEvent) {
         if (loadedPath.value) store.openAppWindow('terminal', { path: loadedPath.value }, true)
       }
     },
-    {
-      id: 'dir-paste',
-      label: '粘贴',
-      icon: 'paste',
-      disabled: !canPaste.value,
-      dividerAfter: true,
-      action: () => handlePasteToDirectory(loadedPath.value)
-    },
     { id: 'dir-new-file', label: '新建文件', icon: 'file', disabled: !canWrite.value, action: () => beginCreate('file') },
     { id: 'dir-new-folder', label: '新建文件夹', icon: 'folder', disabled: !canWrite.value, dividerAfter: true, action: () => beginCreate('directory') },
     { id: 'dir-upload', label: '选择待上传文件', icon: 'upload', disabled: !canWrite.value, dividerAfter: true, action: () => triggerUploadPicker() },
@@ -946,6 +915,7 @@ function openBlankContextMenu(event: MouseEvent) {
   openFileContextMenu({
     ...point,
     title: path.value || '文件管理器',
+    quickActions: [pasteMenuAction('dir-paste', loadedPath.value)],
     items,
     returnFocusEl
   })
