@@ -159,13 +159,41 @@ export class FileSession {
   removeEntry(directory: string, entryPath: string): void {
     if (this.disposed) return
     const snapshot = this.peek(directory)
-    if (!snapshot) return
+    if (!snapshot) { this.markDirectoryStale(directory); return }
     const entries = snapshot.entries.filter(item => item.path !== entryPath)
-    if (entries.length === snapshot.entries.length) return
-    const next = { path: snapshot.path, entries }
+    const next = entries.length === snapshot.entries.length ? snapshot : { path: snapshot.path, entries }
     for (const [key, value] of this.directories) if (value === snapshot) {
       this.revisions.set(key, (this.revisions.get(key) || 0) + 1)
       this.directories.set(key, next)
+    }
+  }
+
+  private supersedeRead(path: string): void {
+    if (this.pending.delete(path)) this.revisions.set(path, (this.revisions.get(path) || 0) + 1)
+  }
+
+  markDirectoryStale(directory: string): void {
+    if (this.disposed || this.scope !== getDesktopCacheScope()) return
+    const key = normalizeDirectoryPath(directory)
+    const snapshot = this.directories.get(key)
+    this.stalePaths.add(key)
+    this.supersedeRead(key)
+    if (snapshot) for (const [alias, value] of this.directories) if (value === snapshot) {
+      this.stalePaths.add(alias)
+      this.supersedeRead(alias)
+    }
+  }
+
+  invalidateSubtree(directory: string): void {
+    if (this.disposed || this.scope !== getDesktopCacheScope()) return
+    const key = normalizeDirectoryPath(directory)
+    const inside = (path: string) => path === key || path.startsWith(key === '/' ? '/' : `${key}/`)
+    for (const path of new Set([...this.directories.keys(), ...this.pending.keys(), ...this.stalePaths])) {
+      const snapshot = this.directories.get(path)
+      if (!inside(path) && !(snapshot && inside(snapshot.path))) continue
+      this.supersedeRead(path)
+      this.directories.delete(path)
+      this.stalePaths.delete(path)
     }
   }
 

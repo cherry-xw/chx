@@ -10,10 +10,22 @@ import { sharedDesktopRuntime, type DesktopServerEventFrame } from '@/features/d
 import { useDesktopStore } from '@/stores/desktop'
 import { TerminalOutputTracker } from '@/features/desktop/runtime/TerminalOutputTracker'
 import { openDesktopContextMenu } from '../shell/contextMenu'
+import TerminalSidebar from './TerminalSidebar.vue'
+import { directoryCommand, directoryReply, terminalDirectoryOsc } from './terminalDirectory'
 
-const props = defineProps<{ windowId: string; path?: string }>()
+const props = defineProps<{ windowId: string; path?: string; sidebarOpen?: boolean }>()
+const emit = defineEmits<{ 'update:sidebarOpen': [open: boolean] }>()
 const store = useDesktopStore()
 const container = ref<HTMLElement | null>(null)
+const appEl = ref<HTMLElement | null>(null)
+const sidebarMounted = ref(!!props.sidebarOpen)
+const sidebarWidth = ref(260)
+const cwd = ref('')
+const readingDirectory = ref(false)
+const directoryReadError = ref('')
+let directoryProbe: { nonce: string; timer: ReturnType<typeof setTimeout> } | null = null
+let widthDrag: { pointer: number; x: number; width: number } | null = null
+let shellLinePossiblyEdited = false
 const searchInputEl = ref<HTMLInputElement | null>(null)
 const error = ref('')
 const state = ref('创建中')
@@ -54,6 +66,80 @@ let pendingOverflow = false
 let creatingSession = false
 let initialPathSent = false
 
+function finishDirectoryRead(reason = '') {
+  if (directoryProbe) clearTimeout(directoryProbe.timer)
+  directoryProbe = null
+  readingDirectory.value = false
+  directoryReadError.value = reason
+}
+
+function readDirectory() {
+  if (!connectionId || !terminalId || !term || !canInput.value || pastePending || directoryProbe) return
+  if (term.buffer?.active?.type === 'alternate' || shellLinePossiblyEdited) {
+    directoryReadError.value = '请回到空白命令提示符后读取目录。'
+    return
+  }
+  try {
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    directoryReadError.value = ''
+    readingDirectory.value = true
+    directoryProbe = { nonce, timer: setTimeout(() => finishDirectoryRead('没有收到路径。请在当前 SSH 目标的空白命令提示符下重试。'), 5000) }
+    sharedDesktopRuntime.sendTerminalInput(connectionId, terminalId, directoryCommand(nonce))
+  } catch (error) {
+    finishDirectoryRead(error instanceof Error ? error.message : '读取命令未发送')
+  }
+}
+
+function receiveDirectory(data: string) {
+  if (!directoryProbe || !canInput.value) return true
+  try {
+    const path = directoryReply(data, directoryProbe.nonce)
+    if (path !== null) {
+      cwd.value = path
+      finishDirectoryRead()
+    }
+  } catch (error) {
+    finishDirectoryRead(error instanceof Error ? error.message : '无法读取终端目录')
+  }
+  return true
+}
+
+function toggleSidebar() {
+  emit('update:sidebarOpen', !props.sidebarOpen)
+}
+
+watch(() => props.sidebarOpen, (open) => {
+  if (open) {
+    sidebarMounted.value = true
+    void nextTick(() => {
+      if (props.sidebarOpen) appEl.value?.querySelector?.<HTMLElement>('[data-sidebar-focus]')?.focus({ preventScroll: true })
+    })
+  }
+  else if (directoryProbe) finishDirectoryRead()
+})
+
+function setWidth(width: number) {
+  const available = appEl.value?.clientWidth || 800
+  const max = Math.min(540, available >= 520 ? available - 220 : available - 42)
+  sidebarWidth.value = Math.max(170, Math.min(max, width))
+}
+function startWidthDrag(event: PointerEvent) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const target = event.currentTarget as HTMLElement
+  widthDrag = { pointer: event.pointerId, x: event.clientX, width: target.parentElement?.clientWidth || sidebarWidth.value }
+  target.setPointerCapture(event.pointerId)
+}
+function moveWidthDrag(event: PointerEvent) {
+  if (widthDrag?.pointer === event.pointerId) setWidth(widthDrag.width + event.clientX - widthDrag.x)
+}
+function stopWidthDrag() { widthDrag = null }
+function widthKeys(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+  event.preventDefault()
+  setWidth(((event.currentTarget as HTMLElement).parentElement?.clientWidth || sidebarWidth.value) + (event.key === 'ArrowLeft' ? -16 : 16))
+}
+
 function sendInitialPathIfNeeded() {
   if (initialPathSent || !props.path || !ownsSession() || !connectionId || !terminalId || state.value !== '就绪' || !store.isConnected || store.closePending) return
   initialPathSent = true
@@ -69,6 +155,7 @@ watch(
   canInput,
   (enabled) => {
     if (term) term.options.disableStdin = !enabled
+    if (!enabled && directoryProbe) finishDirectoryRead('终端不再可用，未更新目录。')
   },
   { flush: 'sync' }
 )
@@ -230,6 +317,9 @@ async function sendInput(connId: string, data: string) {
   if (ownsSession() && canInput.value) {
     try {
       sharedDesktopRuntime.sendTerminalInput(connId, terminalId, data)
+      // Gate the probe on locally observed edits, without claiming to detect a remote prompt.
+      const boundary = Math.max(data.lastIndexOf('\r'), data.lastIndexOf('\n'), data.lastIndexOf('\x03'))
+      shellLinePossiblyEdited = boundary < data.length - 1
     } catch (err) {
       notifyError(err instanceof Error ? err.message : '本次输入未发送')
     }
@@ -338,6 +428,10 @@ function openTerminalContextMenu(event: MouseEvent) {
     title: '终端',
     items: [
       {
+        id: 'term-sidebar', label: '目录',
+        icon: 'files', dividerAfter: true, action: toggleSidebar
+      },
+      {
         id: 'term-copy',
         label: '复制',
         shortcut: 'Ctrl+C',
@@ -438,6 +532,7 @@ onMounted(async () => {
   }
   fit = new FitAddon()
   term.loadAddon(fit)
+  term.parser?.registerOscHandler(terminalDirectoryOsc, receiveDirectory)
   term.open(container.value)
   term.onData((data) => {
     void sendInput(connId, data)
@@ -454,6 +549,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(resizeFrame)
   observer?.disconnect()
   unsubscribe?.()
+  if (directoryProbe) finishDirectoryRead()
   if (owned) sharedDesktopRuntime.resetTerminalSeq(terminalId)
   term?.dispose()
 })
@@ -461,10 +557,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    ref="appEl"
     class="terminal-app"
+  >
+    <div v-if="desktopId && connectionId && sidebarMounted" v-show="sidebarOpen" class="side-shell" :style="{ '--sidebar-width': `${sidebarWidth}px` }">
+      <TerminalSidebar :window-id="windowId" :desktop-id="desktopId" :connection-id="connectionId" :context="context"
+        :cwd="cwd" :reading="readingDirectory" :read-error="directoryReadError" :visible="!!sidebarOpen" :connected="store.isConnected && !store.closePending"
+        :can-read="canInput" :is-current="ownsSession" @close="toggleSidebar" @read-directory="readDirectory" />
+      <div class="side-width-handle" role="separator" aria-label="调整终端侧栏宽度" aria-orientation="vertical"
+        :aria-valuenow="sidebarWidth" aria-valuemin="170" aria-valuemax="540" tabindex="0" @pointerdown="startWidthDrag" @pointermove="moveWidthDrag" @pointerup="stopWidthDrag"
+        @pointercancel="stopWidthDrag" @lostpointercapture="stopWidthDrag" @keydown="widthKeys" />
+    </div>
+    <div
+    class="terminal-main"
     @keydown="handleTerminalKeydown"
     @contextmenu="openTerminalContextMenu"
-  >
+    >
     <div v-if="searchVisible" class="terminal-search-bar" role="search" aria-label="终端缓冲查找">
       <form @submit.prevent="find">
         <input
@@ -489,6 +597,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="container" class="terminal-surface" aria-label="远程终端" />
+    </div>
   </div>
 </template>
 
@@ -497,10 +606,20 @@ onBeforeUnmount(() => {
   position: relative;
   height: 100%;
   display: flex;
-  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
   background: var(--color-background);
   color: var(--color-text);
 }
+
+.terminal-main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.side-shell { position: relative; width: min(var(--sidebar-width), calc(100% - 220px)); flex: none; height: 100%; border-inline-end: 1px solid var(--color-border); }
+.side-width-handle { position: absolute; inset: 0 -3px 0 auto; width: 7px; cursor: col-resize; touch-action: none; z-index: 3; }
+.side-width-handle:focus-visible { outline: 2px solid var(--color-border-hover); }
+@container (width < 520px) {
+  .side-shell { position: absolute; z-index: 4; inset: 0 auto 0 0; width: min(var(--sidebar-width), calc(100% - 42px)); box-shadow: var(--color-card-shadow); }
+}
+@media (pointer: coarse) { .side-width-handle { width: 10px; } }
 
 .terminal-search-bar {
   position: absolute;

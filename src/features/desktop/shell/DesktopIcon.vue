@@ -32,6 +32,8 @@ const paths: Record<string, string> = {
   restore: 'M8 8V4h12v12h-4M4 8h12v12H4Z',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   plus: 'M12 4v16M4 12h16',
+  collapse: 'm6 7 6-4 6 4m-12 10 6 4 6-4M5 12h14',
+  eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   arrow: 'm10 5-7 7 7 7M3 12h18',
   'arrow-up': 'M12 19V5m0 0-6 6m6-6 6 6',
   check: 'm5 12 4 4L19 6',

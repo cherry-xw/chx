@@ -851,6 +851,7 @@ onBeforeUnmount(() => {
           @toggle-maximize="store.toggleMaximizeWindow"
           @update-rect="store.updateWindowRect"
           @close="closeWindow"
+          v-slot="{ terminalSidebarOpen, setTerminalSidebarOpen }"
         >
           <component
             :is="componentFor(win)"
@@ -859,6 +860,7 @@ onBeforeUnmount(() => {
             :mode="win.appId === 'diagnostics' ? 'diagnostics' : 'tasks'"
             :path="win.payload?.path || ''"
             :entry="win.payload?.entry"
+            v-bind="win.appId === 'terminal' ? { sidebarOpen: terminalSidebarOpen, 'onUpdate:sidebarOpen': setTerminalSidebarOpen } : {}"
           />
         </DesktopWindowFrame>
       </div>

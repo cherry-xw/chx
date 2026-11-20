@@ -28,6 +28,8 @@ const emit = defineEmits<{
 const frameEl = ref<HTMLElement | null>(null)
 const store = useDesktopStore()
 const menuOpen = ref(false)
+const windowMenuButton = ref<HTMLButtonElement | null>(null)
+const terminalSidebarOpen = ref(false)
 const geometryMode = ref<'move' | 'resize' | null>(null)
 let geometryStart: WindowRect | null = null
 let lastFocused: HTMLElement | null = null
@@ -36,6 +38,16 @@ const headerEl = ref<HTMLElement | null>(null)
 let interactable: ReturnType<typeof interact> | null = null
 
 const appDef = computed(() => DESKTOP_APP_REGISTRY[props.windowItem.appId])
+function closeWindowMenu() {
+  menuOpen.value = false
+  windowMenuButton.value?.focus({ preventScroll: true })
+}
+function setTerminalSidebarOpen(open: boolean) {
+  if (props.windowItem.appId !== 'terminal' || terminalSidebarOpen.value === open) return
+  terminalSidebarOpen.value = open
+  if (open) menuOpen.value = false
+  else closeWindowMenu()
+}
 function activatePointer() {
   pointerActivation = true
   emit('focus', props.windowItem.windowId)
@@ -250,9 +262,10 @@ onBeforeUnmount(() => {
           未保存
         </span>
       </div>
-      <div class="window-controls">
-        <button type="button" class="window-control-btn" :aria-expanded="menuOpen" aria-label="窗口菜单" @click.stop="menuOpen = !menuOpen"><DesktopIcon name="more" :size="16" /></button>
+      <div class="window-controls" @keydown.esc="menuOpen && closeWindowMenu()">
+        <button ref="windowMenuButton" type="button" class="window-control-btn" :aria-expanded="menuOpen" aria-label="窗口菜单" @click.stop="menuOpen = !menuOpen"><DesktopIcon name="more" :size="16" /></button>
         <div v-if="menuOpen" class="window-menu" aria-label="窗口操作">
+          <button v-if="windowItem.appId === 'terminal'" type="button" :aria-pressed="terminalSidebarOpen" @click="setTerminalSidebarOpen(!terminalSidebarOpen)">目录</button>
           <button type="button" @click="emit('toggleMaximize', windowItem.windowId); menuOpen = false">最大化 / 还原</button>
           <button type="button" :disabled="store.viewport.width < appDef.minWidth * 2" @click="store.snapWindow(windowItem.windowId, 'left'); menuOpen = false">左半屏</button>
           <button type="button" :disabled="store.viewport.width < appDef.minWidth * 2" @click="store.snapWindow(windowItem.windowId, 'right'); menuOpen = false">右半屏</button>
@@ -291,7 +304,7 @@ onBeforeUnmount(() => {
     </header>
     <p v-if="geometryMode" role="status">方向键{{ geometryMode === 'move' ? '移动' : '缩放' }} 10px；Shift 为 1px；Enter 确认，Escape 取消。</p>
     <div class="desktop-window-body">
-      <slot />
+      <slot :terminal-sidebar-open="terminalSidebarOpen" :set-terminal-sidebar-open="setTerminalSidebarOpen" />
     </div>
   </section>
 </template>

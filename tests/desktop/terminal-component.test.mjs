@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import fs from 'node:fs'
 import { registerHooks } from 'node:module'
-import { createRenderer, nextTick, reactive, ref } from 'vue'
+import { createRenderer, h as vnode, nextTick, reactive, ref } from 'vue'
 import { parse, compileScript } from 'vue/compiler-sfc'
 import ts from 'typescript'
 
@@ -12,9 +12,15 @@ const adapter = `data:text/javascript,${encodeURIComponent(`
   const f = () => globalThis.__terminalFixture;
   export function captureDesktopRequestContext() { return Object.freeze({ scope: f().scope }); }
   export function isDesktopRequestContextCurrent(context) { return context.scope === f().scope; }
+  export const Sidebar = { props: ['cwd', 'readError', 'reading', 'visible'], emits: ['readDirectory', 'close'], setup(props, { emit }) {
+    f().sidebar = props; f().readDirectory = () => emit('readDirectory'); f().closeSidebar = () => emit('close'); return () => null;
+  } };
+  export const DESKTOP_APP_REGISTRY = { terminal: { minWidth: 420, minHeight: 280 } };
+  export default function interact() { return { draggable() { return this; }, resizable() { return this; }, unset() {} }; }
   export class Terminal {
     cols = 80; rows = 24;
     constructor(options) { this.options = options; f().term = this; }
+    parser = { registerOscHandler: (code, callback) => { f().osc = { code, callback }; } };
     loadAddon() {} open(node) { f().host = node; }
     onData(fn) { this.input = fn; } dispose() { this.disposed = true; }
     write(bytes, done) { f().written.push(...bytes); if (f().delayWrite) f().finishWrite = done; else done(); }
@@ -37,28 +43,33 @@ const adapter = `data:text/javascript,${encodeURIComponent(`
 `)}`
 globalThis.__terminalModal = ref(false)
 const componentUrl = new URL('../../src/features/desktop/apps/TerminalApp.vue', import.meta.url)
+const frameUrl = new URL('../../src/features/desktop/shell/DesktopWindowFrame.vue', import.meta.url)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier.endsWith('.css')) return { url: 'data:text/javascript,', shortCircuit: true }
-    if (['@xterm/xterm', '@xterm/addon-fit', '@/api/desktop', '@/stores/desktop', '@/features/desktop/runtime/DesktopRuntime', '../shell/desktopDialogs'].includes(specifier)) return { url: adapter, shortCircuit: true }
+    if (['@xterm/xterm', '@xterm/addon-fit', '@/api/desktop', '@/stores/desktop', '@/features/desktop/runtime/DesktopRuntime', '../shell/desktopDialogs', 'interactjs', '@/features/desktop/shell/AppRegistry'].includes(specifier)) return { url: adapter, shortCircuit: true }
     if (specifier === '@/features/desktop/runtime/TerminalOutputTracker') return next(new URL('../../src/features/desktop/runtime/TerminalOutputTracker.ts', import.meta.url).href, context)
-    if (specifier === '../shell/contextMenu') return next(new URL('../../src/features/desktop/shell/contextMenu.ts', import.meta.url).href, context)
+    if (specifier === '../shell/contextMenu' || specifier === './contextMenu') return next(new URL('../../src/features/desktop/shell/contextMenu.ts', import.meta.url).href, context)
+    if (specifier === './terminalDirectory') return next(new URL('../../src/features/desktop/apps/terminalDirectory.ts', import.meta.url).href, context)
+    if (specifier === './TerminalSidebar.vue') return { url: `data:text/javascript,export%20%7BSidebar%20as%20default%7D%20from%20${encodeURIComponent(JSON.stringify(adapter))}`, shortCircuit: true }
+    if (specifier.endsWith('/DesktopIcon.vue')) return { url: 'data:text/javascript,export%20default%20%7Brender()%7Breturn%20null%7D%7D', shortCircuit: true }
     return next(specifier, context)
   },
   load(url, context, next) {
-    if (url !== componentUrl.href) return next(url, context)
-    const { descriptor } = parse(fs.readFileSync(componentUrl, 'utf8'))
+    if (url !== componentUrl.href && url !== frameUrl.href) return next(url, context)
+    const { descriptor } = parse(fs.readFileSync(new URL(url), 'utf8'))
     const script = compileScript(descriptor, { id: 'terminal-test', inlineTemplate: true })
     return { format: 'module', shortCircuit: true, source: ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText }
   }
 })
 const { default: TerminalApp } = await import(componentUrl.href)
+const { default: WindowFrame } = await import(frameUrl.href)
 const { useDesktopContextMenu, closeDesktopContextMenu } = await import('../../src/features/desktop/shell/contextMenu.ts')
 hooks.deregister()
 
 const setParent = (node, parent) => Object.defineProperty(node, 'parent', { value: parent, writable: true, configurable: true, enumerable: false })
 const renderer = createRenderer({
-  createElement: (tag) => ({ tag, children: [], addEventListener() {}, get clientWidth() { return globalThis.__terminalFixture.width }, get clientHeight() { return globalThis.__terminalFixture.height } }),
+  createElement: (tag) => ({ tag, style: { display: '' }, children: [], addEventListener() {}, focus() { globalThis.__terminalFixture.focus = this.props?.['aria-label'] }, get clientWidth() { return globalThis.__terminalFixture.width }, get clientHeight() { return globalThis.__terminalFixture.height } }),
   createText: (text) => ({ text }), createComment: (text) => ({ text }),
   setText: (node, text) => { node.text = text }, setElementText: (node, text) => { node.text = text },
   patchProp: (node, key, _old, value) => { node.props ??= {}; node.props[key] = value }, parentNode: (node) => node.parent, nextSibling: () => null,
@@ -79,7 +90,13 @@ async function mount(t, width = 800, configure = () => {}) {
   globalThis.__terminalFixture = fixture
   configure(fixture)
   globalThis.__terminalModal.value = false
-  const app = renderer.createApp(TerminalApp, { windowId: 'w', ...fixture.props })
+  const props = { windowId: 'w', ...fixture.props }
+  const app = fixture.withFrame ? renderer.createApp({ render: () => vnode(WindowFrame, {
+    windowItem: { windowId: 'w', appId: 'terminal', title: '终端', state: 'normal', rect: { x: 0, y: 0, width, height: 500 } },
+    focused: false, topOffset: 0, bottomOffset: 0
+  }, { default: ({ terminalSidebarOpen, setTerminalSidebarOpen }) => vnode(TerminalApp, {
+    ...props, sidebarOpen: terminalSidebarOpen, 'onUpdate:sidebarOpen': setTerminalSidebarOpen
+  }) }) }) : renderer.createApp(TerminalApp, props)
   const root = { children: [] }
   app.mount(root)
   let mounted = true
@@ -91,6 +108,47 @@ async function mount(t, width = 800, configure = () => {}) {
   return fixture
 }
 const event = (type, payload = {}) => ({ v: 1, type, connectionId: 'c', terminalId: 't', payload })
+const find = (node, match) => match(node) ? node : node.children?.map(child => find(child, match)).find(Boolean)
+
+test('terminal path read is explicit, correlates a single reply and does not send from edited input', async (t) => {
+  const h = await mount(t, 800, fixture => {
+    fixture.withFrame = true
+    fixture.store.viewport = { width: 1000 }
+  })
+  h.resolve({ terminalId: 't', state: 'ready' }); await turn()
+  const main = find(h.root, node => node.props?.class === 'terminal-main')
+  assert.equal(Boolean(find(main, node => node.props?.class === 'open-sidebar')), false)
+  const menu = find(h.root, node => node.props?.['aria-label'] === '窗口菜单')
+  menu.props.onClick({ stopPropagation() {} }); await turn()
+  find(h.root, node => node.tag === 'button' && node.text === '目录').props.onClick(); await turn()
+  assert.equal(menu.props['aria-expanded'], false)
+  assert.equal(h.sidebar.visible, true)
+  assert.equal(h.inputs.length, 0)
+  h.term.input('unfinished'); h.readDirectory(); await turn()
+  assert.equal(h.inputs.length, 1)
+  assert.match(h.sidebar.readError, /空白命令提示符/)
+  h.term.input('\x03'); h.readDirectory(); await turn()
+  assert.equal(h.inputs.length, 3)
+  const [, , command] = h.inputs.at(-1)
+  const nonce = command.match(/;([0-9a-f]{32});/)[1]
+  h.osc.callback(`wrong;${Buffer.from('/wrong\n').toString('hex')}`)
+  await turn()
+  assert.equal(h.sidebar.cwd, '')
+  h.osc.callback(`${nonce};${Buffer.from('/work/中文目录\n').toString('hex')}`); await turn()
+  assert.equal(h.sidebar.cwd, '/work/中文目录')
+  assert.equal(h.sidebar.reading, false)
+  h.osc.callback(`${nonce};${Buffer.from('/other\n').toString('hex')}`); await turn()
+  assert.equal(h.sidebar.cwd, '/work/中文目录')
+  h.closeSidebar(); await turn()
+  assert.equal(h.sidebar.visible, false)
+  assert.equal(h.focus, '窗口菜单')
+  main.props.onContextmenu({ preventDefault() {}, stopPropagation() {}, clientX: 5, clientY: 5 })
+  const entry = useDesktopContextMenu().value.items.find(item => item.id === 'term-sidebar')
+  assert.equal(entry.label, '目录')
+  entry.action(); closeDesktopContextMenu(); await turn()
+  assert.equal(h.sidebar.visible, true)
+  assert.equal(h.inputs.length, 3)
+})
 
 test('terminal waits for visible layout and creates exactly one PTY with measured dimensions', async (t) => {
   const h = await mount(t, 0)
@@ -223,7 +281,8 @@ for (const replace of [false, true]) {
       if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
       else delete globalThis.navigator
     })
-    const menuHost = h.root.children.find(node => typeof node.props?.onContextmenu === 'function')
+    const menuHost = h.root.children.find(node => node.props?.class === 'terminal-app')?.children
+      .find(node => typeof node.props?.onContextmenu === 'function')
     assert.equal(Boolean(menuHost), true)
     menuHost.props.onContextmenu({ preventDefault() {}, stopPropagation() {}, clientX: 1, clientY: 1 })
     const paste = useDesktopContextMenu().value.items.find(item => item.id === 'term-paste')

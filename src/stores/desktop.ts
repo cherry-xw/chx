@@ -102,6 +102,11 @@ export interface DesktopFileClipboard {
   entry: FileEntryDto
 }
 
+export type TerminalFileWrite =
+  | { action: 'create'; directory: string; name: string; kind: 'file' | 'directory' }
+  | { action: 'delete'; path: string }
+  | { action: 'transfer'; sourcePath: string; targetDirectory: string; targetName?: string; mode: 'copy' | 'cut' }
+
 export interface DesktopWindowInstance {
   documents?: DesktopEditorDocument[]
   activeDocumentId?: string
@@ -667,6 +672,32 @@ export const useDesktopStore = defineStore('desktop', () => {
     try {
       const operation = await createRemoteEntry(desktop, connectionId, payload, id, context)
       if (generation === lifecycle && desktopId.value === desktop && activeConnection.value?.connectionId === connectionId && isDesktopRequestContextCurrent(context)) upsertOperation(operation)
+      return operation
+    } finally { fileCreations.value = fileCreations.value.filter(item => item.id !== id) }
+  }
+
+  async function writeTerminalFile(
+    owner: { windowId: string; desktopId: string; connectionId: string; context: DesktopRequestContext },
+    write: TerminalFileWrite
+  ) {
+    const { windowId, desktopId: desktop, connectionId, context } = owner
+    const generation = lifecycle
+    const owns = () => generation === lifecycle && desktopId.value === desktop &&
+      activeConnection.value?.connectionId === connectionId && isDesktopRequestContextCurrent(context)
+    if (!owns() || !isConnected.value || closePending.value) throw new DesktopClientError(409, 'INVALID_STATE', '原终端连接不可用或正在关闭')
+    const id = createIdempotencyKey()
+    const path = write.action === 'create' ? `${write.directory.replace(/\/$/, '')}/${write.name}` : write.action === 'delete' ? write.path
+      : `${write.targetDirectory.replace(/\/$/, '')}/${write.targetName ?? write.sourcePath.split('/').pop()}`
+    fileCreations.value.push({ id, windowId, path })
+    try {
+      const operation = write.action === 'create'
+        ? await createRemoteEntry(desktop, connectionId, { directory: write.directory, name: write.name, kind: write.kind }, id, context)
+        : write.action === 'delete'
+          ? await deleteRemoteEntry(desktop, connectionId, { path: write.path }, id, context)
+          : await transferRemoteEntry(desktop, connectionId, {
+            sourcePath: write.sourcePath, targetDirectory: write.targetDirectory, targetName: write.targetName, mode: write.mode
+          }, id, context)
+      if (owns()) upsertOperation(operation)
       return operation
     } finally { fileCreations.value = fileCreations.value.filter(item => item.id !== id) }
   }
@@ -2014,6 +2045,7 @@ export const useDesktopStore = defineStore('desktop', () => {
     setFilesShowHidden,
     upsertOperation,
     createFileEntry,
+    writeTerminalFile,
     fileClipboard,
     setFileClipboard,
     clearFileClipboard,

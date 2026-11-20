@@ -146,3 +146,34 @@ test('concurrent successful writes patch all objects without a directory read or
   assert.equal(session.stalePaths.has('/home/u'), false)
   assert.equal(f.calls.length, 1)
 })
+
+test('a removed directory and descendants cannot be resurrected by an in-flight snapshot; siblings are unaffected', async t => {
+  const f = fixture(t), session = fileSessionFor('d', 'c'), delayed = deferred()
+  f.list = async ({ path }) => page([], { path })
+  await session.directory('/home/u/dir')
+  await session.directory('/home/u/dir-sibling')
+  f.list = () => delayed.promise
+  const pending = session.directory('/home/u/dir/child')
+  session.invalidateSubtree('/home/u/dir')
+  assert.equal(Boolean(session.peek('/home/u/dir')), false)
+  assert.equal(Boolean(session.peek('/home/u/dir-sibling')), true)
+  delayed.resolve(page([], { path: '/home/u/dir/child' }))
+  await assert.rejects(pending, /快照已更新/)
+  assert.equal(Boolean(session.peek('/home/u/dir/child')), false)
+})
+
+test('an uncertain write keeps the last complete snapshot stale until a post-write read finishes', async t => {
+  const f = fixture(t), session = fileSessionFor('d', 'c'), delayed = deferred()
+  await session.directory('/home/u')
+  f.list = () => delayed.promise
+  const pending = session.directory('/home/u', true)
+  session.markDirectoryStale('/home/u')
+  delayed.resolve(page([file('before write')]))
+  await pending
+  assert.equal(session.stalePaths.has('/home/u'), true)
+  assert.deepEqual(session.peek('/home/u').entries.map(entry => entry.name), ['a'])
+  f.list = async () => page([file('after write')])
+  await session.directory('/home/u', true)
+  assert.equal(session.stalePaths.has('/home/u'), false)
+  assert.deepEqual(session.peek('/home/u').entries.map(entry => entry.name), ['after write'])
+})

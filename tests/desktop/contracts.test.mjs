@@ -526,6 +526,52 @@ test('file mutation context: an old clipboard cannot submit through a replacemen
   assert.equal(h.replacementRequests.length, 0)
 })
 
+test('terminal file writes use the original SFTP context and task guard without consuming the file manager clipboard', async t => {
+  let reply = Promise.withResolvers()
+  const h = fileMutationHarness(t, () => reply.promise)
+  const owner = { windowId: 'terminal', desktopId: 'old-desktop', connectionId: 'old-connection', context: api.captureDesktopRequestContext() }
+  h.store.setFileClipboard('cut', h.entry)
+  const commands = [
+    ['create', 'file.create', { directory: '/source', name: 'new-dir', kind: 'directory' }],
+    ['transfer', 'file.move', { sourcePath: h.entry.path, targetDirectory: '/source', targetName: 'new-name.txt', mode: 'cut' }],
+    ['delete', 'file.delete', { path: h.entry.path }]
+  ]
+  for (const [action, kind, payload] of commands) {
+    const pending = h.store.writeTerminalFile(owner, { action, ...payload })
+    const call = h.requests.at(-1)
+    assert.equal(call.path, `/connections/old-connection/files/${action === 'create' ? 'entries' : action}`)
+    assert.equal(call.method, 'POST')
+    assert.equal(call.headers['X-Desktop-ID'], 'old-desktop')
+    assert.equal(typeof call.headers['Idempotency-Key'], 'string')
+    assert.deepEqual(call.body, payload)
+    assert.equal(h.store.collectCloseGuards('terminal').filter(item => item.kind === 'active-file-write').length, 1)
+    reply.resolve({ operationId: action, kind, state: 'succeeded', seq: 1 })
+    await pending
+    assert.equal(h.store.operations.some(op => op.operationId === action), true)
+    assert.equal(h.store.fileClipboard?.entry.path, h.entry.path)
+    assert.equal(h.store.fileClipboard?.mode, 'cut')
+    assert.equal(h.store.collectCloseGuards('terminal').filter(item => item.kind === 'active-file-write').length, 0)
+    reply = Promise.withResolvers()
+  }
+})
+
+test('terminal file writes refuse a replacement context and never record an old reply with matching IDs', async t => {
+  const reply = Promise.withResolvers()
+  const h = fileMutationHarness(t, () => reply.promise)
+  const owner = { windowId: 'terminal', desktopId: 'old-desktop', connectionId: 'old-connection', context: api.captureDesktopRequestContext() }
+  const command = { action: 'delete', path: h.entry.path }
+  const pending = h.store.writeTerminalFile(owner, command)
+  h.replace()
+  h.store.setFileClipboard('copy', h.entry)
+  reply.resolve({ operationId: 'old-delete', kind: 'file.delete', state: 'succeeded', seq: 1 })
+  await pending
+  assert.equal(h.store.operations.length, 0)
+  assert.equal(h.store.fileClipboard?.mode, 'copy')
+  await assert.rejects(h.store.writeTerminalFile(owner, command), /原终端连接不可用/)
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.replacementRequests.length, 0)
+})
+
 test('file mutation context: clipboard state contains only non-secret file data', t => {
   const h = fileMutationHarness(t, () => ({}))
   h.store.setFileClipboard('copy', h.entry)
