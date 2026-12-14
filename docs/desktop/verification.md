@@ -33,8 +33,9 @@
 ### V-TERM-GIT
 
 - 前端 `tests/desktop/terminal-component.test.mjs` 和 `tests/desktop/terminal-sidebar-component.test.mjs`：标题菜单开关不改终端输入，主动路径读取与回执关联，现有终端身份和生命周期，目录计数、分区等待与子目录行尾加载，列表文件名／父目录与完整路径提示、状态字母及行尾操作范围，标题顶边拖拽，路由缺失提示及恢复，重新进入 Git 更新状态、历史独立分页；页签、标题层次、普通／选中行的对比度、有无滚动条时的整行高亮、路径提示和行尾按钮的悬停／聚焦／触屏呈现由浏览器验收。
+- 提交详情回归：只在展开提交时读取对应文件，收起或重新展开不重复读取成功结果，空提交与失败可区分，失败可重试，刷新忽略旧请求，历史分页仍独立。浏览器验收点击及键盘展开、收起，核对文件路径和状态与实际提交一致，长路径在窄侧栏可读且不覆盖其他提交。
 - 目录右键回归：入口仅「目录」；按类型打开；文件夹内联新建文件或文件夹、原行重命名，Enter 单次提交、Esc 取消，输入法和失焦不提交；图标操作顺序、文件夹与根路径粘贴、窗口剪贴板隔离、删除确认、冲突保留草稿、断线与部分失败提示核对。`tests/desktop/file-session.test.mjs` 验证被作废的子树和迟到快照不会复原。浏览器验收另检查行尾「⋯」、图标与方向键、子菜单、编辑焦点、删除对话框及操作后树更新且不跳转、不向终端输入。
-- 后端 `tests/desktop/terminal-git.test.js`：不启动服务，用本地临时 Git 仓库和 SSH 通道替身核对真实 Git 输出；覆盖初始仓库、删除、字面量路径、分组/目录/文件暂存、取消暂存保留工作区、旧快照阻断及历史锚点。`tests/desktop/desktop.test.js` 的 `terminal Git HTTP` 用内存请求验证路由、连接所有权与非 PTY 执行，不监听端口。扩展路由与类型用现有 `test:browser-extension`、`type-check:browser-extension` 核对。
+- 后端 `tests/desktop/terminal-git.test.js`：不启动服务，用本地临时 Git 仓库和 SSH 通道替身核对真实 Git 输出；覆盖初始仓库、删除、字面量路径、分组/目录/文件暂存、取消暂存保留工作区、旧快照阻断、历史锚点及初始／普通／空／合并提交的文件列表。`tests/desktop/desktop.test.js` 的 `terminal Git HTTP` 用内存请求验证路由、连接所有权与非 PTY 执行，不监听端口。扩展路由与类型用现有 `test:browser-extension`、`type-check:browser-extension` 核对。
 - 真实浏览器与 SSH 目标另按[本任务计划](../plan/terminal-directory-git/README.md)验收。临时仓库结果不能代替 Ubuntu SSH 实机、窗口拖拽与实际主题显示。
 
 ## 3. 目标环境采证卡（D00准备）

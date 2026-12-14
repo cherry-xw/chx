@@ -16,7 +16,7 @@ UI工作先读[DESIGN.md设计语言](DESIGN.md)，再读业务专题。设计�
 | 准备部署、配置预检、反代与 helper 安装/恢复 | [部署测试指南](deployment.md) | `desktop/bin/`、`desktop/deploy/` | V-ARCH、V-INSTALL |
 | 接入站点登录、刷新、退出及服务器撤销 | [桌面关联登录会话](../auth/desktop-sessions.md) | 现有认证模块及 desktop auth adapter | V-AUTH |
 | 开发连接页、档案、主机信任与 SSH 生命周期 | [连接与 Terminal](connection-terminal.md) | desktop connection/SSH、连接页、xterm | V-CONN、V-TERM |
-| 开发终端内的目录、暂存与提交历史 | [终端侧栏](connection-terminal.md#6-终端目录与-git-侧栏)、[Git API](protocol.md#终端-git-api) | TerminalApp、TerminalSidebar、远端 Git 固定操作 | [V-TERM-GIT](verification.md#v-term-git) |
+| 开发终端内的目录、暂存、提交历史与提交文件列表 | [终端侧栏](connection-terminal.md#6-终端目录与-git-侧栏)、[Git API](protocol.md#终端-git-api) | TerminalApp、TerminalSidebar、远端 Git 固定操作 | [V-TERM-GIT](verification.md#v-term-git) |
 | 开发应用首页、窗口、任务入口与响应式 | [桌面与交互](shell-ui.md) | desktop shell/windows、主题、路由 | V-SHELL、V-UI |
 | 开发目录、创建、查看编辑与待上传队列 | [文件与任务](files-tasks.md) | SFTP、文件 APP、共享上传面板、CodeMirror、任务中心 | V-FILES、V-EDIT、V-TRANSFER |
 | 开发基础网络查看、Wi-Fi、蓝牙、音量和 helper | [Ubuntu 系统能力](system-helper.md) | 固定SSH网络采集、网络面板/诊断、helper bridge与目标Python helper | V-SYS、V-INSTALL |

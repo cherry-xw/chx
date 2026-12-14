@@ -142,7 +142,11 @@ DirectoryPage增加`directoryCounts={totalCount,fileCount,directoryCount,otherCo
 
 均为 `POST /connections/:id/git/{status,index,history}`，要求本桌面和连接的原有身份。服务只运行固定 Git 操作（远端普通账号、无 PTY）；路径是数据，不能指定任意命令或选项。`status` 接受 `{cwd}`（绝对路径），返回 `{repository: null}` 或 `{repository: {root, branch, head, version, entries}}`；`head` 未创建时为 `null`，条目分别包含 `path`（根目录相对路径）、`staged`、`unstaged` 和该条目是否可操作；状态两列可以同时存在。忽略项不纳入，重命名按删除和新增呈现；冲突项与子模块只显示不从侧栏修改。Git 不可用、权限错误与非仓库分开处理。
 
-`index` 接受 `{cwd, root, version, action, scope}`：`action` 为 `stage` / `unstage`；`scope` 为 `{kind:"group"}`、`{kind:"folder",path:"src"}` 或 `{kind:"files",paths:["src/main.ts"]}`。服务核对当前仓库及状态版本，只作用于匹配的文件路径；取状态或版本已变化时不猜测目标。成功返回与 `status` 相同的最新快照；未知结果不自动重放，先刷新。`history` 接受 `{cwd,root,head,offset}`，`head` 为打开该历史时的提交哈希（无提交给 `null`），从该锚点读取固定页，返回 `{commits,nextOffset}`，无下一页时 `nextOffset:null`。不会访问远程仓库。输出、请求大小、执行时间和并发受限，超过上限报错而不是展示截断的状态。
+`index` 接受 `{cwd, root, version, action, scope}`：`action` 为 `stage` / `unstage`；`scope` 为 `{kind:"group"}`、`{kind:"folder",path:"src"}` 或 `{kind:"files",paths:["src/main.ts"]}`。服务核对当前仓库及状态版本，只作用于匹配的文件路径；取状态或版本已变化时不猜测目标。成功返回与 `status` 相同的最新快照；未知结果不自动重放，先刷新。
+
+`history` 保留分页请求 `{cwd,root,head,offset}`，`head` 为打开历史时的提交哈希（无提交为 `null`），从该锚点读取固定页，返回 `{commits,nextOffset}`，无下一页时 `nextOffset:null`。另接受单次文件查询 `{cwd,root,commit}`（不带 `head` 或 `offset`），`commit` 为 40 或 64 位小写十六进制完整提交哈希，成功返回如 `{files:[{path:"src/main.ts",status:"M"}]}`；无变更是 `{files:[]}`。文件路径相对仓库根，状态为 `A` 新增、`M` 修改、`D` 删除、`T` 类型更改；重命名按删除和新增呈现。初始提交与空树比较，合并提交与第一父提交比较。仍按连接所有权和 `cwd` 所属仓库核对；参数不合规返回 `INVALID_INPUT`，仓库不匹配返回 `GIT_SNAPSHOT_CHANGED`。实现见 [`terminalGit.js`](../../workspace/backend/desktop/ssh/terminalGit.js) 的 `createTerminalGit`。
+
+Git 操作不会访问远程仓库。输出、请求大小、执行时间和并发受限，超过上限报错而不是展示截断的结果。
 
 ## 5. 系统API
 
