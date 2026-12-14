@@ -716,6 +716,9 @@ test('terminal Git HTTP routes use the owned SSH connection without opening or w
       } else if (command.includes(' log ')) {
         operation = 'history';
         output = [head, '2026-11-19T10:00:00Z', 'Author', 'Subject', 'Subject\n\nMessage\n', ''].join('\0');
+      } else if (command.includes(' diff-tree ')) {
+        operation = 'commitFiles';
+        output = ['A', 'src/file.txt', ''].join('\0');
       }
       calls.push({ operation, args });
       queueMicrotask(() => {
@@ -757,9 +760,15 @@ test('terminal Git HTTP routes use the owned SSH connection without opening or w
   assert.equal(history.status, 200);
   assert.equal(history.json.data.commits[0].message, 'Subject\n\nMessage\n');
   assert.equal(history.json.data.nextOffset, null);
-  assert.deepEqual(calls.filter(({ operation }) => ['stage', 'unstage', 'history'].includes(operation)), [
+  const detailBody = { cwd, root, commit: head };
+  const deniedDetail = await requestGit('history', detailBody, otherDesktop);
+  assert.equal(deniedDetail.status, 404);
+  const detail = await requestGit('history', detailBody);
+  assert.equal(detail.status, 200);
+  assert.deepEqual(detail.json.data, { files: [{ path: 'src/file.txt', status: 'A' }] });
+  assert.deepEqual(calls.filter(({ operation }) => ['stage', 'unstage', 'history', 'commitFiles'].includes(operation)), [
     { operation: 'stage', args: [root, 'src/file.txt'] }, { operation: 'unstage', args: [root, 'src/file.txt'] },
-    { operation: 'history', args: [root, head, '0'] }
+    { operation: 'history', args: [root, head, '0'] }, { operation: 'commitFiles', args: [root, head] }
   ]);
   assert.equal(terminalUses, 0);
 });

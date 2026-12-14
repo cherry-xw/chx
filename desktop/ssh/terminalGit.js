@@ -15,7 +15,8 @@ const commands = Object.freeze({
   stage: `${git} -c add.ignoreErrors=false add ${pathspec}`,
   unstage: `${git} restore --staged --source=HEAD ${pathspec}`,
   unstageInitial: `${git} rm --cached --force --quiet ${pathspec}`,
-  history: `IFS= read -r -d "" head && IFS= read -r -d "" skip || exit 2; ${git} log --no-notes --no-show-signature -z --format=%H%x00%aI%x00%an%x00%s%x00%B --max-count=${pageSize + 1} --skip="$skip" "$head" --`
+  history: `IFS= read -r -d "" head && IFS= read -r -d "" skip || exit 2; ${git} log --no-notes --no-show-signature -z --format=%H%x00%aI%x00%an%x00%s%x00%B --max-count=${pageSize + 1} --skip="$skip" "$head" --`,
+  commitFiles: `IFS= read -r -d "" commit || exit 2; ${git} diff-tree --root --no-commit-id -r -z --name-status --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --diff-merges=first-parent "\${commit}^{commit}" --`
 });
 
 function invalid(message = 'Git 请求参数无效') { return new DesktopError(400, 'INVALID_INPUT', message); }
@@ -90,6 +91,18 @@ function parseHistory(bytes, offset) {
     commits.push({ hash, time, author, title, message });
   }
   return { commits: commits.slice(0, pageSize), nextOffset: commits.length > pageSize ? offset + pageSize : null };
+}
+
+function parseCommitFiles(bytes) {
+  const fields = records(bytes);
+  const files = [];
+  if (fields.length % 2) throw malformed();
+  for (let i = 0; i < fields.length; i += 2) {
+    const status = fields[i], path = fields[i + 1];
+    if (!/^[AMDT]$/.test(status) || !relativePath(path)) throw malformed();
+    files.push({ path, status });
+  }
+  return { files };
 }
 
 function errorForExit(code, stderr) {
@@ -217,7 +230,9 @@ function createTerminalGit({ connectionManager, config }) {
   }
 
   return (connectionId, owner, operation, raw) => withConnection(connectionId, owner, operation, async (conn) => {
-    const keys = operation === 'status' ? ['cwd'] : operation === 'index' ? ['cwd', 'root', 'version', 'action', 'scope'] : ['cwd', 'root', 'head', 'offset'];
+    const commitFiles = operation === 'history' && raw != null && Object.hasOwn(raw, 'commit');
+    const keys = operation === 'status' ? ['cwd'] : operation === 'index' ? ['cwd', 'root', 'version', 'action', 'scope']
+      : commitFiles ? ['cwd', 'root', 'commit'] : ['cwd', 'root', 'head', 'offset'];
     const body = assertAllowedKeys(raw, keys, '终端 Git 请求');
     const cwd = absolutePath(body.cwd);
     if (operation === 'status') return snapshot(conn, cwd);
@@ -232,6 +247,11 @@ function createTerminalGit({ connectionManager, config }) {
       await run(conn, command, [root, ...paths]);
       try { return await snapshot(conn, cwd, root); }
       catch { throw new DesktopError(409, 'GIT_REFRESH_REQUIRED', '暂存操作已执行，但无法确认最新状态，请刷新'); }
+    }
+    if (commitFiles) {
+      if (typeof body.commit !== 'string' || !hashPattern.test(body.commit)) throw invalid();
+      if (await rootOf(conn, cwd) !== root) throw changed();
+      return parseCommitFiles(await run(conn, 'commitFiles', [root, body.commit]));
     }
     if (operation !== 'history' || (body.head !== null && (typeof body.head !== 'string' || !hashPattern.test(body.head))) ||
         !Number.isSafeInteger(body.offset) || body.offset < 0 || body.offset > 100_000) throw invalid();
