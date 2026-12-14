@@ -89,21 +89,21 @@ test('manager, NapCat QQ, and 音乐播放 expose the confirmed tunnel and LAN U
   assert.equal(new Set(urls).size, urls.length)
 })
 
-test('KDE and temporary desktops append FRP URLs without replacing domain or internal entries', () => {
-  for (const [name, path, remotePort] of [
-    ['KDE 桌面', '/kde/', 38081],
-    ['临时桌面', '/temp/kde/', 38082]
-  ]) {
-    const matches = personalServices.filter((service) => service.name === name)
-    assert.equal(matches.length, 1)
-    assert.equal(matches[0].category, 'remote-desktop')
-    assert.equal(matches[0].port, 443)
-    assert.deepEqual(serviceLinks(matches[0]), [
-      { label: '外网直达', url: `https://www.xcherry.top${path}` },
-      { label: 'FRP 专用', url: `https://yz.xcherry.top:${remotePort}${path}` },
-      { label: '隧道打开', url: `https://10.2.3.6${path}` },
-      { label: '局域网打开', url: `https://192.168.68.164${path}` }
-    ])
+test('FreeCAD is a private service with an HTTPS tunnel entry', () => {
+  const service = visiblePersonalServices(true).find(({ name }) => name === 'FreeCAD')
+  assert.ok(service)
+  assert.equal(service.category, 'devops')
+  assert.deepEqual(serviceLinks(service), [
+    { label: '隧道打开', url: 'https://10.2.3.6:18446/' }
+  ])
+  assert.equal(visiblePersonalServices(false).some(({ name }) => name === 'FreeCAD'), false)
+})
+
+test('KDE and temporary desktops are absent from the service catalogue and site search', () => {
+  const searchItems = buildSiteSearchItems({ isLoggedIn: true })
+  for (const name of ['KDE 桌面', '临时桌面']) {
+    assert.equal(personalServices.some((service) => service.name === name), false, name)
+    assert.equal(searchItems.some((item) => item.id === `service:${name}`), false, name)
   }
 })
 
@@ -135,7 +135,7 @@ test('public personal services expose Pocket ID and Git, and omit internal IPs w
   const publicServices = visiblePersonalServices(false)
   assert.deepEqual(
     publicServices.map((service) => service.name),
-    ['Bitwarden', 'Pocket ID', 'Git', 'Hermes Dashboard', 'KDE 桌面', '临时桌面', 'noVNC']
+    ['Bitwarden', 'Pocket ID', 'Git', 'Hermes Dashboard', 'noVNC']
   )
   const pocket = publicServices.find((service) => service.name === 'Pocket ID')
   const git = publicServices.find((service) => service.name === 'Git')

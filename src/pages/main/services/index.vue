@@ -18,7 +18,6 @@ import {
   Monitor,
   Cpu,
   Platform,
-  Timer,
   Printer
 } from '@element-plus/icons-vue'
 import { usePanelMotion } from '@/composables/usePanelMotion'
@@ -55,7 +54,6 @@ const serviceIcons: Readonly<Record<string, Component>> = {
   Cpu,
   Connection,
   Platform,
-  Timer,
   Printer
 }
 type CategoryFilter = 'all' | ServiceCategoryId

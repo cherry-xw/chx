@@ -5,7 +5,7 @@ export const serviceCategories = [
   { id: 'media', name: '媒体', caption: '影音库与直播' },
   { id: 'downloads', name: '下载', caption: 'BT 与离线下载' },
   { id: 'devops', name: '开发与运维', caption: '网页 IDE 与主机管理' },
-  { id: 'remote-desktop', name: '远程桌面', caption: '长期、临时桌面与游戏串流' },
+  { id: 'remote-desktop', name: '远程桌面', caption: 'Steam 桌面与游戏串流' },
   { id: 'smart-home', name: '智能家居', caption: '灯光、空调与自动化' },
   { id: 'devices', name: '通讯与硬件', caption: '机器人面板与打印设备' }
 ] as const satisfies ReadonlyArray<{ id: string; name: string; caption: string }>
@@ -141,6 +141,16 @@ export const personalServices: PersonalService[] = [
     vpn: true
   },
   {
+    name: 'FreeCAD',
+    icon: 'Monitor',
+    category: 'devops',
+    description: '网页版 FreeCAD：参数化 3D 建模',
+    port: 18446,
+    lan: false,
+    vpn: true,
+    https: true
+  },
+  {
     name: 'Hermes Dashboard',
     icon: 'Cpu',
     category: 'ai',
@@ -178,34 +188,6 @@ export const personalServices: PersonalService[] = [
     path: '/ui/',
     lan: true,
     vpn: true
-  },
-  {
-    name: 'KDE 桌面',
-    icon: 'Monitor',
-    category: 'remote-desktop',
-    description: '长期运行桌面（webtop-kde，重启自动拉起）',
-    port: 443,
-    path: '/kde/',
-    lan: true,
-    vpn: true,
-    https: true,
-    publicAccess: true,
-    domainUrl: 'https://www.xcherry.top/kde/',
-    frpUrl: 'https://yz.xcherry.top:38081/kde/'
-  },
-  {
-    name: '临时桌面',
-    icon: 'Timer',
-    category: 'remote-desktop',
-    description: '按需临时桌面（KDE，空闲 10 分钟自动销毁）',
-    port: 443,
-    path: '/temp/kde/',
-    lan: true,
-    vpn: true,
-    https: true,
-    publicAccess: true,
-    domainUrl: 'https://www.xcherry.top/temp/kde/',
-    frpUrl: 'https://yz.xcherry.top:38082/temp/kde/'
   },
   {
     name: 'Steam / Sunshine',

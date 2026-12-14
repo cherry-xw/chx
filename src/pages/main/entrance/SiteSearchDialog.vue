@@ -16,8 +16,7 @@ import {
   Platform,
   Printer,
   Search,
-  Switch,
-  Timer
+  Switch
 } from '@element-plus/icons-vue'
 import type { SiteSearchItem } from '@/utils/site-search'
 import { useLinkOpeningStore } from '@/stores/link-opening'
@@ -58,7 +57,6 @@ const serviceIcons: Readonly<Record<string, Component>> = {
   Cpu,
   Connection,
   Platform,
-  Timer,
   Printer
 }
 
