@@ -22,6 +22,11 @@ const mainRouterConfig: Readonly<RouteRecordRaw> = {
       component: () => import('@/pages/main/services/index.vue')
     },
     {
+      path: 'services/chat',
+      name: 'chat',
+      component: () => import('@/pages/main/services/ChatPage.vue')
+    },
+    {
       path: 'entrance',
       name: 'entrance',
       component: () => import('@/pages/main/entrance/index.vue')

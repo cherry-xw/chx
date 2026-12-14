@@ -2,6 +2,7 @@ import { computed, reactive } from 'vue'
 import { defineStore } from 'pinia'
 import { recursion } from '@/utils/common'
 import { nanoid } from 'nanoid'
+import { useUserInfoStore } from '@/stores/counter'
 
 type noKeyNav = {
   icon?: string // 目录树图标(https://element-plus.org/zh-CN/component/icon)
@@ -14,6 +15,7 @@ type noKeyNav = {
   children?: noKeyNav[] // 节点子集
   blank?: boolean // 是否新标签页打开
   hidden?: boolean // 隐藏导航入口，保留已打开页面使用的元信息
+  loginRequired?: boolean
 }
 export type NavTreeSingleNode = Omit<noKeyNav, 'parent' | 'children'> & {
   key: string
@@ -32,6 +34,13 @@ const navOrigin: noKeyNav[] = [
     label: '个人服务',
     name: 'services',
     icon: 'Platform',
+    focus: false
+  },
+  {
+    label: '聊天',
+    name: 'chat',
+    icon: 'MagicStick',
+    loginRequired: true,
     focus: false
   },
   {
@@ -184,7 +193,8 @@ const navOrigin: noKeyNav[] = [
 ]
 export const useNavStore = defineStore('nav', () => {
   const allNav = reactive(navOrigin)
-  const nav = computed(() => allNav.filter((node) => !node.hidden))
+  const user = useUserInfoStore()
+  const nav = computed(() => allNav.filter(node => !node.hidden && (!node.loginRequired || user.isLoggedIn)))
   const name2Nav = reactive<Record<string, NavTreeSingleNode>>({})
   recursion(allNav as NavTreeSingleNode[], 'children', (node, parent) => {
     node.key = nanoid()

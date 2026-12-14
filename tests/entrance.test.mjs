@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import test from 'node:test'
 import { registerHooks } from 'node:module'
-import { createRenderer, defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
+import { createRenderer, defineComponent, effectScope, h, KeepAlive, nextTick, ref } from 'vue'
 import { compileStyle, parse } from 'vue/compiler-sfc'
 import { createPinia, setActivePinia } from 'pinia'
 import { colorPalettes, useModeStore, useUserInfoStore } from '../src/stores/counter.ts'
@@ -679,6 +679,16 @@ async function servicesSession(t, options) {
         globalThis.__servicesSessionTest.calls++
         return { sync: globalThis.__servicesSessionTest.request() }
       }
+    `),
+    '@/api/chat': moduleURL(`
+      export class ChatApiError extends Error {}
+      export const chatApi = {
+        capabilities: (signal) => globalThis.__servicesSessionTest.chatCapabilities?.(signal) ??
+          Promise.resolve({ defaultModelId: null, models: [] }),
+        list: (signal) => globalThis.__servicesSessionTest.chatList(signal),
+        conversation: (id, signal) => globalThis.__servicesSessionTest.chatConversation(id, signal)
+      }
+      export async function* subscribeChat() {}
     `)
   }
   const hooks = registerHooks({
@@ -688,6 +698,8 @@ async function servicesSession(t, options) {
         return { url: moduleURL('export {}'), shortCircuit: true }
       if (specifier.startsWith('@/'))
         return nextResolve(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
+      if (specifier === './conversation' && context.parentURL?.endsWith('/features/chat/useChat.ts'))
+        return nextResolve('./conversation.ts', context)
       return nextResolve(specifier, context)
     }
   })
@@ -737,12 +749,18 @@ test('service navigation stays available across login/logout without losing rout
   assert(nav.nav.some((item) => item.name === 'services'))
   assert.equal(nav.name2Nav.services.label, '个人服务')
   assert(nav.nav.some((item) => item.name === 'desktop' && item.label === 'SSH 桌面'))
+  assert.equal(nav.name2Nav.chat.label, '聊天')
+  assert.equal(nav.nav.some((item) => item.name === 'chat'), false)
   env.login()
   assert(nav.nav.some((item) => item.name === 'services'))
+  assert.equal(nav.nav.some((item) => item.name === 'chat'), true)
+  env.user.updateUserInfo({ ...sessionUser, username: 'chery', isAdmin: true })
+  assert.equal(nav.nav.some((item) => item.name === 'chat'), true)
   env.tokens.clearToken()
   assert.equal(env.user.isLoggedIn, false)
   assert(nav.nav.some((item) => item.name === 'services'))
   assert(nav.nav.some((item) => item.name === 'entrance'))
+  assert.equal(nav.nav.some((item) => item.name === 'chat'), false)
   assert.equal(env.tokens.hasTokenPair(), false)
   assert.equal(env.values.has('backend-ui'), false)
   nav.$dispose()
@@ -781,7 +799,7 @@ test('anonymous service URLs stay open in public mode without redirecting to log
 
 test('same-sid refresh keeps the desktop identity while a new login signals replacement without clearing new tokens', async (t) => {
   const env = await servicesSession(t)
-  const token = (sid, revision) => `header.${Buffer.from(JSON.stringify({ sid, revision })).toString('base64url')}.signature`
+  const token = (sid, revision) => `header.${Buffer.from(JSON.stringify({ id: sessionUser.id, sid, revision })).toString('base64url')}.signature`
   let replacements = 0
   const stop = env.tokens.onTokenSessionChanged(() => { replacements++ })
   t.after(stop)
@@ -790,8 +808,82 @@ test('same-sid refresh keeps the desktop identity while a new login signals repl
   assert.equal(replacements, 0)
   env.tokens.resetToken({ accessToken: token('two', 1), refreshToken: 'r3' })
   assert.equal(replacements, 1)
+  assert.equal(env.tokens.getAuthSessionId(sessionUser.id), 'two')
+  assert.equal(env.tokens.getAuthSessionId('another-user'), null)
   assert.equal(env.tokens.getAccessToken(), token('two', 1))
   assert.equal(env.tokens.getRefreshToken(), 'r3')
+})
+
+test('switching between ordinary Chat accounts clears drafts and ignores late history', async (t) => {
+  const env = await servicesSession(t)
+  const { useChat } = await import('../src/features/chat/useChat.ts')
+  const calls = []
+  env.backend.chatList = (signal) => {
+    const deferred = Promise.withResolvers()
+    calls.push({ signal, ...deferred })
+    return deferred.promise
+  }
+  const loginAs = (id) => {
+    const claims = Buffer.from(JSON.stringify({ id, sid: `session-${id}` })).toString('base64url')
+    env.tokens.resetToken({ accessToken: `header.${claims}.signature`, refreshToken: 'refresh', user: { ...sessionUser, id } })
+  }
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const chat = scope.run(useChat)
+  assert.equal(chat.canOpen.value, false)
+
+  loginAs('first-user')
+  assert.equal(chat.canOpen.value, true)
+  calls[0].resolve({ items: [{ id: 'first-chat' }], nextCursor: null })
+  await Promise.resolve()
+  assert.equal(chat.history.value[0].id, 'first-chat')
+  chat.draft.value = '上一账号的草稿'
+  const previousHistory = chat.loadHistory()
+
+  loginAs('second-user')
+  assert.equal(chat.sessionId.value, 'session-second-user')
+  assert.equal(chat.draft.value, '')
+  assert.deepEqual(chat.history.value, [])
+  assert.equal(calls[1].signal.aborted, true)
+  calls[2].resolve({ items: [{ id: 'second-chat' }], nextCursor: null })
+  calls[1].resolve({ items: [{ id: 'late-first-chat' }], nextCursor: null })
+  await previousHistory
+  assert.deepEqual(chat.history.value.map(({ id }) => id), ['second-chat'])
+})
+
+test('chat load recovery refreshes models, history and current conversation once and keeps the draft', async (t) => {
+  const env = await servicesSession(t)
+  const { useChat } = await import('../src/features/chat/useChat.ts')
+  const capabilities = { defaultModelId: 'model', models: [{ id: 'model', thinking: [] }], maxLength: 100 }
+  const history = { items: [{ id: 'chat-1' }], nextCursor: null }
+  env.backend.chatCapabilities = async () => capabilities
+  env.backend.chatList = async () => history
+  env.backend.chatConversation = async () => { throw new Error('offline') }
+  const claims = Buffer.from(JSON.stringify({ id: sessionUser.id, sid: 'chat-session' })).toString('base64url')
+  env.tokens.resetToken({ accessToken: `header.${claims}.signature`, refreshToken: 'refresh', user: sessionUser })
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const chat = scope.run(useChat)
+  await chat.openConversation('chat-1')
+  chat.draft.value = '保留这份草稿'
+  assert.equal(chat.loadError.value, '无法读取这段会话。')
+  assert.equal(chat.composer.value.sendBlocked, true)
+
+  const calls = []
+  const detail = Promise.withResolvers()
+  env.backend.chatCapabilities = async () => { calls.push('models'); return capabilities }
+  env.backend.chatList = async () => { calls.push('history'); return history }
+  env.backend.chatConversation = (id) => { calls.push(id); return detail.promise }
+  const retry = chat.refreshChat()
+  await chat.refreshChat()
+  assert.deepEqual(calls, ['models', 'history', 'chat-1'])
+  assert.equal(chat.composer.value.sendBlocked, true)
+  detail.resolve({ id: 'chat-1', turns: [] })
+  await retry
+  assert.equal(chat.loadError.value, '')
+  assert.equal(chat.composer.value.sendBlocked, false)
+  assert.equal(chat.conversation.value.id, 'chat-1')
+  assert.equal(chat.draft.value, '保留这份草稿')
 })
 
 test('service entry validates existing credentials and falls back to public view when expired', async (t) => {

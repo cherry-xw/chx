@@ -44,7 +44,7 @@ export default defineConfig(() => {
         ws: true
       },
       '/api': {
-        target: 'https://www.xcherry.top',
+        target: process.env.SITE_API_PROXY_TARGET || 'https://www.xcherry.top',
         changeOrigin: true
       }
     }

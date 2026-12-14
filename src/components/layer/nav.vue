@@ -7,7 +7,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { navIcons } from './nav-icons'
 import { type NavTreeSingleNode } from '@/stores/nav'
 import { recursion } from '@/utils/common'
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 defineOptions({ name: 'NavView' })
@@ -52,27 +52,14 @@ const handleNodeClick = (data: NavTreeSingleNode) => {
   }
 }
 watch(
-  () => route.path,
-  () => {
-    if (typeof route.name === 'string') {
-      // 导航树判定路由变化与树节点展示
-      const nav = navLeavesNode.value[route.name]
-      if (nav) {
-        handleNodeClick(nav)
-        treeRef.value?.setCurrentKey(nav.key)
-      }
-    }
-  }
+  () => [route.name, treeRef.value, navLeavesNode.value] as const,
+  ([name, tree, leaves]) => {
+    const nav = typeof name === 'string' ? leaves[name] : undefined
+    if (nav) handleNodeClick(nav)
+    tree?.setCurrentKey(nav?.key ?? null)
+  },
+  { flush: 'post' }
 )
-onMounted(() => {
-  if (typeof route.name === 'string') {
-    const nav = navLeavesNode.value[route.name]
-    if (nav) {
-      handleNodeClick(nav)
-      treeRef.value?.setCurrentKey(nav.key)
-    }
-  }
-})
 </script>
 
 <template>

@@ -211,7 +211,7 @@ onMounted(() => {
       <!-- <vue-particles id="tsparticles" :options="particlesOptions" /> -->
       <div class="fill-content">
         <RouterView />
-        <div v-if="!desktopMode" class="h12"></div>
+        <div v-if="!desktopMode && route.name !== 'chat'" class="h12"></div>
       </div>
       <CrtOverlay v-if="crtPage" />
     </div>

@@ -50,10 +50,12 @@ export function onTokenSessionChanged(listener: () => void): () => void {
   tokenSessionChangedListeners.add(listener)
   return () => { tokenSessionChangedListeners.delete(listener) }
 }
-function tokenSessionId(token: string | null): string | null {
+function tokenSessionId(token: string | null, userId?: string): string | null {
   try {
     const payload: unknown = JSON.parse(atob((token || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-    return payload && typeof payload === 'object' && 'sid' in payload && typeof payload.sid === 'string' ? payload.sid : null
+    if (!payload || typeof payload !== 'object' || !('sid' in payload) || typeof payload.sid !== 'string') return null
+    if (userId !== undefined && (!('id' in payload) || payload.id !== userId)) return null
+    return payload.sid
   } catch { return null }
 }
 function notifySessionReplacement(previous: string | null, next: string | null) {
@@ -130,6 +132,10 @@ export function clearToken() {
 export function getAccessToken(): string {
   aToken = safeGetStorage(ACCESS_TOKEN_KEY, aToken)
   return aToken || ''
+}
+
+export function getAuthSessionId(userId: string): string | null {
+  return tokenSessionId(getAccessToken(), userId)
 }
 
 export function getRefreshToken(): string {
