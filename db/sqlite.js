@@ -5,6 +5,11 @@ const Database = require('better-sqlite3');
 const INITIAL_MIGRATION_VERSION = '001_init_multi_user_auth';
 const INVITE_AND_SETTINGS_MIGRATION_VERSION = '002_invite_codes_and_settings';
 const AUTH_SESSIONS_MIGRATION_VERSION = '003_auth_sessions_for_desktop';
+const CHAT_MIGRATION_VERSION = '004_site_chat_history';
+const CHAT_REQUEST_MIGRATION_VERSION = '005_site_chat_request_resolution';
+const CHAT_THINKING_MIGRATION_VERSION = '006_site_chat_thinking';
+const CHAT_METADATA_MIGRATION_VERSION = '007_site_chat_metadata';
+const SHARED_CHAT_MIGRATION_VERSION = '008_shared_chat_links';
 
 function initSchema(db) {
   db.exec(`
@@ -144,7 +149,7 @@ function initSchema(db) {
       `);
 
       const columns = db.prepare('PRAGMA table_info(refresh_tokens)').all();
-      const hasSessionId = columns.some((col) => col.name === 'session_id');
+      const hasSessionId = columns.some(col => col.name === 'session_id');
       if (!hasSessionId) {
         db.exec(`
           ALTER TABLE refresh_tokens
@@ -160,6 +165,108 @@ function initSchema(db) {
     });
 
     runThirdMigration();
+  }
+
+  if (!selectMigrationStmt.get(CHAT_MIGRATION_VERSION)) {
+    const migrateChat = db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_conversations (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_conversations_user_updated
+          ON chat_conversations(user_id, updated_at DESC, id DESC);
+
+        CREATE TABLE IF NOT EXISTS chat_turns (
+          seq INTEGER PRIMARY KEY,
+          id TEXT NOT NULL UNIQUE,
+          conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+          parent_id TEXT,
+          question TEXT NOT NULL,
+          UNIQUE (conversation_id, id),
+          FOREIGN KEY (conversation_id, parent_id) REFERENCES chat_turns(conversation_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_turns_conversation_seq ON chat_turns(conversation_id, seq);
+
+        CREATE TABLE IF NOT EXISTS chat_attempts (
+          seq INTEGER PRIMARY KEY,
+          id TEXT NOT NULL UNIQUE,
+          conversation_id TEXT NOT NULL,
+          turn_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          model_label TEXT NOT NULL,
+          thinking_id TEXT,
+          search INTEGER NOT NULL CHECK (search IN (0, 1)),
+          capability_version TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('running', 'completed', 'failed', 'stopped', 'interrupted')),
+          version INTEGER NOT NULL DEFAULT 0,
+          answer TEXT NOT NULL DEFAULT '',
+          public_steps TEXT NOT NULL DEFAULT '[]',
+          FOREIGN KEY (conversation_id, turn_id) REFERENCES chat_turns(conversation_id, id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_attempts_turn_seq ON chat_attempts(turn_id, seq DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_attempts_one_running
+          ON chat_attempts(conversation_id) WHERE state = 'running';
+
+        CREATE TABLE IF NOT EXISTS chat_requests (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          request_id TEXT NOT NULL,
+          attempt_id TEXT REFERENCES chat_attempts(id) ON DELETE SET NULL,
+          PRIMARY KEY (user_id, request_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_requests_attempt ON chat_requests(attempt_id);
+      `);
+      insertMigrationStmt.run(CHAT_MIGRATION_VERSION, new Date().toISOString());
+    });
+    migrateChat.immediate();
+  }
+
+  if (!selectMigrationStmt.get(CHAT_REQUEST_MIGRATION_VERSION)) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE chat_attempts ADD COLUMN error_code TEXT;
+        ALTER TABLE chat_attempts ADD COLUMN omitted_turns INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE chat_request_outcomes (
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          request_id TEXT NOT NULL,
+          status INTEGER NOT NULL,
+          code TEXT NOT NULL,
+          PRIMARY KEY (user_id, request_id)
+        );
+      `);
+      insertMigrationStmt.run(CHAT_REQUEST_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+
+  if (!selectMigrationStmt.get(CHAT_THINKING_MIGRATION_VERSION)) {
+    db.transaction(() => {
+      db.exec("ALTER TABLE chat_attempts ADD COLUMN thinking TEXT NOT NULL DEFAULT ''");
+      insertMigrationStmt.run(CHAT_THINKING_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+
+  if (!selectMigrationStmt.get(CHAT_METADATA_MIGRATION_VERSION)) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE chat_turns ADD COLUMN sent_at INTEGER;
+        ALTER TABLE chat_attempts ADD COLUMN context_estimate TEXT;
+      `);
+      insertMigrationStmt.run(CHAT_METADATA_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+
+  if (!selectMigrationStmt.get(SHARED_CHAT_MIGRATION_VERSION)) {
+    db.transaction(() => {
+      db.exec(`CREATE TABLE site_chat_links (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        conversation_id TEXT NOT NULL UNIQUE
+      );
+      CREATE INDEX idx_site_chat_links_user ON site_chat_links(user_id);`);
+      insertMigrationStmt.run(SHARED_CHAT_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
   }
 }
 

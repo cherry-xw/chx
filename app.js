@@ -9,6 +9,8 @@ const { createAuthRepository } = require('./db/authRepo');
 const { createTokenService } = require('./utils/token');
 const { createOidcService } = require('./utils/oidc');
 const { createAuthRouter } = require('./routes/users');
+const { createSharedChat } = require('./routes/sharedChat');
+const { chatError, createChatUpstream } = require('./utils/chatUpstream');
 
 const DEFAULT_CORS_ORIGINS = [
   'http://localhost:3000',
@@ -84,13 +86,18 @@ function createApp(options = {}) {
     });
   });
 
+  const upstream = createChatUpstream({ ...config.siteChat, fetchImpl: options.chatFetchImpl });
+  const chat = createSharedChat({ db, upstream, authRepo, tokenService });
+
   const authRouter = createAuthRouter({
     config,
     authRepo,
     tokenService,
-    oidcService
+    oidcService,
+    onLogout: chat.closeSession
   });
   app.use(config.prefix, authRouter);
+  app.use(`${config.prefix}/chat`, chat.router);
 
   app.use((req, res) => {
     res.status(404).json({
@@ -102,11 +109,13 @@ function createApp(options = {}) {
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
     const status = err.status || 500;
+    const chatCode = err.chatCode;
     res.status(status).json({
       status: false,
-      msg: err.message || '服务器内部错误',
-      data: null
+      msg: chatCode ? chatError(status, chatCode).message : err.message || '服务器内部错误',
+      data: chatCode ? { code: chatCode } : null
     });
   });
 

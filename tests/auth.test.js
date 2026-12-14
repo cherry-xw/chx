@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { Duplex } = require('node:stream');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const { createApp } = require('../app');
 const { aesEncrypt } = require('../utils/hashers');
 const { base64UrlEncode } = require('../utils/oidc');
@@ -14,7 +17,7 @@ class MemorySocket extends Duplex {
   }
 }
 
-function invokeApp(app, { method = 'GET', url = '/', headers = {}, body } = {}) {
+function invokeApp(app, { method = 'GET', url = '/', headers = {}, body, onWrite } = {}) {
   return new Promise((resolve, reject) => {
     const socket = new MemorySocket();
     socket.remoteAddress = '127.0.0.1';
@@ -29,7 +32,7 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body } = {}) 
 
     let rawBody = '';
     if (body !== undefined) {
-      rawBody = typeof body === 'string' ? body : JSON.stringify(body);
+      rawBody = Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body);
       if (!req.headers['content-type']) {
         req.headers['content-type'] = 'application/json';
       }
@@ -46,6 +49,7 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body } = {}) 
     res.write = (chunk, encoding, cb) => {
       if (chunk) {
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+        onWrite?.(String(chunk));
       }
       return origWrite(chunk, encoding, cb);
     };
@@ -80,6 +84,289 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body } = {}) 
     });
   });
 }
+
+test('Chat API reconciles stop, duplicate sends, stream recovery and logout with isolated transport', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'site-chat-'));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const tokenFile = join(dir, 'token');
+  const token = 't'.repeat(40);
+  await writeFile(tokenFile, token, { mode: 0o600 });
+  const upstreamRuns = [];
+  const drafts = new Map();
+  let memberUploads = 0;
+  function chatFetchImpl(url, options) {
+    assert.equal(options.headers.Authorization, `Bearer ${token}`);
+    assert.equal(options.redirect, 'error');
+    if (url.pathname.endsWith('/capabilities')) return Response.json({ version: 'v1', defaultModelId: 'm',
+      images: { maxCount: 4, maxBytes: 5 * 1024 * 1024, types: ['image/png', 'image/jpeg'] },
+      models: [{ id: 'm', label: '测试模型', thinking: [], defaultThinkingId: null, search: true, image: true, private: 'hidden' }] });
+    const { owner, operation, data, name } = JSON.parse(options.body);
+    if (options.headers['Content-Type'] === 'application/vnd.chery.site-image+json') {
+      assert.equal(name, '截图.png');
+      assert.equal(Buffer.from(data, 'base64').toString(), 'image-fixture');
+      const id = owner === 'admin' ? 'image-1' : `member-image-${++memberUploads}`;
+      drafts.set(id, owner);
+      return Response.json({ id, name }, { status: 201 });
+    }
+    if (operation.action === 'discardImage') {
+      if (drafts.get(operation.id) === owner) drafts.delete(operation.id);
+      return Response.json(null);
+    }
+    if (operation.action === 'readImage') {
+      const attached = upstreamRuns.some(row => row.owner === owner && row.input.conversationId === operation.conversationId &&
+        row.input.imageIds?.includes(operation.id));
+      if (!attached) return Response.json({ code: 'not_found' }, { status: 404 });
+      return new Response('image-fixture', { headers: { 'content-type': 'image/png' } });
+    }
+    const requestId = operation.requestId ?? operation.input?.requestId;
+    const outcomeKey = JSON.stringify([owner, requestId]);
+    const run = upstreamRuns.find(row => row.owner === owner && (operation.attemptId === row.snapshot.attemptId ||
+      requestId === row.snapshot.requestId));
+    const rejected = outcomes.get(outcomeKey);
+    if (operation.action === 'status') return Response.json(run?.snapshot ?? rejected ?? null);
+    if (operation.action === 'stop') {
+      if (run) {
+        run.finish('stopped');
+        return Response.json(run.snapshot);
+      }
+      const result = { state: 'stopped', code: 'stopped' };
+      outcomes.set(outcomeKey, result);
+      return Response.json(result);
+    }
+    if (operation.action === 'submit') {
+      const { input } = operation;
+      if (run) return Response.json(run.snapshot, { status: 202 });
+      if (rejected) return Response.json({ code: rejected.code }, { status: 409 });
+      if (input.imageIds?.some(id => drafts.get(id) !== owner)) {
+        return Response.json({ code: 'image_unavailable' }, { status: 409 });
+      }
+      if (input.capabilityVersion !== 'v1') {
+        const result = { state: 'rejected', code: 'capabilities_changed' };
+        outcomes.set(outcomeKey, result);
+        return Response.json({ code: result.code }, { status: 409 });
+      }
+      const snapshot = { ...input, attemptId: `attempt-${owner}-${input.requestId}`, turnId: `turn-${input.requestId}`,
+        state: 'running', answer: '部分', thinking: '本轮思考', steps: [], contextEstimate: null, version: 1 };
+      const subscribers = new Set();
+      upstreamRuns.push({ owner, input, snapshot, subscribers, finish(state) {
+        snapshot.state = state;
+        snapshot.contextEstimate = state === 'completed' ? { tokens: 120, limit: 2048 } : null;
+        for (const subscriber of subscribers) {
+          subscriber.enqueue(Buffer.from(`data: ${JSON.stringify({ type: 'terminal', ...snapshot })}\n\n`));
+          subscriber.close();
+        }
+        subscribers.clear();
+      } });
+      return Response.json(snapshot, { status: 202 });
+    }
+    if (operation.action === 'events') {
+      if (!run || operation.conversationId !== run.snapshot.conversationId) {
+        return Response.json({ code: 'not_found' }, { status: 404 });
+      }
+      let subscriber;
+      const stream = new ReadableStream({ start(controller) {
+        subscriber = controller;
+        controller.enqueue(Buffer.from(`data: ${JSON.stringify({ type: 'snapshot', snapshot: run.snapshot })}\n\n`));
+        if (run.snapshot.state === 'running') run.subscribers.add(controller);
+        else controller.close();
+        options.signal.addEventListener('abort', () => {
+          if (run.subscribers.delete(controller)) controller.error(options.signal.reason);
+        }, { once: true });
+      }, cancel() { run.subscribers.delete(subscriber); } });
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    const detail = id => {
+      if (cleared.has(id)) return { id, title: '历史数据已被清除', updatedAt: 0, active: 0, cleared: true, turns: [] };
+      const turns = upstreamRuns.filter(row => row.owner === owner && row.snapshot.conversationId === id).map(({ snapshot }) =>
+        ({ ...snapshot, question: snapshot.text, id: snapshot.turnId }));
+      return { id, turns, title: '问题', updatedAt: 100, active: Number(turns.some(turn => turn.state === 'running')) };
+    };
+    if (operation.action === 'list') return Response.json(operation.ids.map(detail));
+    if (operation.action === 'read') return Response.json(detail(operation.id));
+    throw Error(`Unexpected upstream operation ${operation.action}`);
+  }
+  const outcomes = new Map();
+  const cleared = new Set();
+  const app = createApp({ enableLogger: false, chatFetchImpl,
+    config: { sqlitePath: ':memory:', siteChat: { url: 'https://chat.invalid', tokenFile } } });
+  const { authRepo, db, tokenService } = app.locals;
+  t.after(() => db.close());
+  db.exec("INSERT INTO users (id, username, name, created_at, updated_at) VALUES ('admin', 'chery', '管理员', 'now', 'now')");
+  const session = () => tokenService.issueTokenPair(authRepo.findUserById('admin'));
+  const admin = session();
+  const headers = { authorization: admin.accessToken };
+  const api = (path, overrides = {}) => invokeApp(app, { url: `/api/chat${path}`, headers, ...overrides });
+  const post = (path, body) => api(path, { method: 'POST', body });
+  const send = (requestId, overrides) => post('/turns', { requestId, conversationId: null, parentId: null, text: '问题',
+    modelId: 'm', thinkingId: null, search: false, capabilityVersion: 'v1', ...overrides });
+  assert.equal((await send('blank', { text: ' ' })).status, 400);
+  assert.equal((await send('blank', { text: ' ', imageIds: ['one', 'two'] })).status, 400);
+  assert.equal(Object.hasOwn((await api('/capabilities')).json.data.models[0], 'private'), false);
+  assert.equal((await api('/capabilities')).json.data.models[0].image, true);
+  assert.deepEqual((await send('stale', { capabilityVersion: 'old' })).json.data, { code: 'capabilities_changed' });
+  assert.equal((await api('/requests/stale')).json.data.state, 'rejected');
+  assert.equal((await post('/requests/early/stop')).json.data.state, 'stopped');
+  assert.equal((await send('early')).json.data.code, 'stopped');
+  assert.equal(upstreamRuns.length, 0);
+
+  const tooLarge = await api('/images', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream',
+    'Content-Length': 5 * 1024 * 1024 + 1 } });
+  assert.equal(tooLarge.status, 413);
+  assert.equal(tooLarge.json.data.code, 'image_too_large');
+  const upload = await api('/images', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream',
+    'X-Image-Name': encodeURIComponent('截图.png') }, body: Buffer.from('image-fixture') });
+  assert.equal(upload.status, 201);
+  assert.equal((await api('/conversations')).json.data.items.length, 0);
+  const withImage = { imageIds: [upload.json.data.id] };
+  const first = (await send('first', withImage)).json.data;
+  assert.equal((await send('first', withImage)).json.data.attemptId, first.attemptId);
+  assert.deepEqual(upstreamRuns[0].input.imageIds, ['image-1']);
+  const imagePath = `/conversations/${first.conversationId}/images/image-1`;
+  assert.equal((await api(imagePath, { headers: {} })).status, 401);
+  assert.equal((await api('/conversations/unlinked/images/image-1')).status, 404);
+  const image = await api(imagePath);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers['content-type'], 'image/png');
+  assert.equal(image.headers['cache-control'], 'no-store');
+  assert.equal(image.text, 'image-fixture');
+  const second = (await send('second')).json.data;
+  const streamPath = receipt => `/attempts/${receipt.attemptId}/stream?conversationId=${receipt.conversationId}`;
+  const firstStream = api(streamPath(first));
+  let sawPart;
+  const partial = new Promise(resolve => { sawPart = resolve; });
+  const secondStream = api(streamPath(second), { onWrite: text => {
+    if (text.includes('部分')) sawPart();
+  } });
+  await partial;
+  assert.equal(upstreamRuns.length, 2);
+  assert.equal(Object.hasOwn(upstreamRuns[0].input, 'modelLabel'), false);
+  assert.equal((await post('/requests/first/stop')).json.data.state, 'stopped');
+  const firstEvents = (await firstStream).text;
+  assert.match(firstEvents, /"thinking":"本轮思考"|"type":"thinking".*"text":"本轮思考"/);
+  assert.match(firstEvents, /"type":"terminal".*"state":"stopped"/);
+  assert.equal(upstreamRuns[0].snapshot.state, 'stopped');
+  assert.equal(upstreamRuns[1].snapshot.state, 'running');
+
+  await invokeApp(app, { url: '/api/logout', method: 'POST', body: { refreshToken: admin.refreshToken } });
+  const disconnected = await secondStream;
+  assert.doesNotMatch(disconnected.text, /"type":"terminal"/);
+  assert.equal((await api('/requests/second')).status, 401);
+  assert.equal(upstreamRuns[1].snapshot.state, 'running');
+  upstreamRuns[1].finish('completed');
+  const next = { authorization: session().accessToken };
+  const restored = await api(streamPath(second), { headers: next });
+  const events = restored.text.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
+  assert.equal(events[0].snapshot.answer, '部分');
+  assert.equal(events[0].snapshot.thinking, '本轮思考');
+  const completed = events.find(event => (event.state ?? event.snapshot?.state) === 'completed');
+  assert.deepEqual((completed?.snapshot ?? completed)?.contextEstimate, { tokens: 120, limit: 2048 });
+
+  const alternate = await api('/turns', { method: 'POST', headers: next, body: {
+    requestId: 'alternate', conversationId: second.conversationId, parentId: null, text: '改写首条',
+    modelId: 'm', thinkingId: null, search: false, capabilityVersion: 'v1'
+  } });
+  assert.equal(alternate.status, 202);
+  assert.equal(alternate.json.data.conversationId, second.conversationId);
+  const { promise: alternatePartial, resolve: sawAlternatePartial } = Promise.withResolvers();
+  const alternateStream = api(streamPath(alternate.json.data), { headers: next, onWrite: text => {
+    if (text.includes('部分')) sawAlternatePartial();
+  } });
+  await alternatePartial;
+  assert.equal(upstreamRuns[2].input.text, '改写首条');
+  upstreamRuns[2].finish('completed');
+  assert.match((await alternateStream).text, /"state":"completed"/);
+  const detail = await api(`/conversations/${second.conversationId}`, { headers: next });
+  assert.deepEqual(detail.json.data.turns[0].contextEstimate, { tokens: 120, limit: 2048 });
+  assert.deepEqual(detail.json.data.turns.map(({ question, parentId }) => [question, parentId]), [
+    ['问题', null], ['改写首条', null]
+  ]);
+  cleared.add(first.conversationId);
+  assert.equal((await api(`/conversations/${first.conversationId}`, { headers: next })).json.data.cleared, true);
+  assert.equal((await api(`/conversations/${second.conversationId}`, { method: 'DELETE', headers: next })).status, 200);
+  assert.equal(upstreamRuns[1].snapshot.state, 'completed');
+  assert.equal((await api(`/requests/second`, { headers: next })).status, 410);
+  assert.deepEqual((await api('/conversations', { headers: next })).json.data.items.map(item => item.id), [first.conversationId]);
+
+  db.exec("INSERT INTO users (id, username, name, created_at, updated_at) VALUES ('member', 'member', '普通用户', 'now', 'now')");
+  const member = tokenService.issueTokenPair(authRepo.findUserById('member'));
+  const memberApi = (path, overrides = {}) => api(path, { headers: { authorization: member.accessToken }, ...overrides });
+  const memberCapabilities = await memberApi('/capabilities');
+  assert.equal(memberCapabilities.status, 200);
+  assert.equal(memberCapabilities.json.data.images.maxCount, 4);
+  assert.equal(memberCapabilities.json.data.models[0].image, true);
+  assert.equal((await api('/images', { method: 'POST', headers: {} })).status, 401);
+  assert.equal((await memberApi(imagePath)).status, 404);
+  assert.deepEqual((await memberApi('/conversations')).json.data.items, []);
+  assert.equal((await memberApi('/requests/first')).status, 404);
+  assert.equal((await memberApi(streamPath(first))).status, 404);
+
+  const submission = { requestId: 'first', conversationId: null, parentId: null, text: '',
+    modelId: 'm', thinkingId: null, search: false, capabilityVersion: 'v1' };
+  const foreignSubmission = await memberApi('/turns', { method: 'POST', body: { ...submission, requestId: 'foreign-image', ...withImage } });
+  assert.equal(foreignSubmission.status, 409);
+  assert.equal(foreignSubmission.json.data.code, 'image_unavailable');
+  const uploadAsMember = () => memberApi('/images', { method: 'POST', headers: { authorization: member.accessToken,
+    'Content-Type': 'application/octet-stream', 'X-Image-Name': encodeURIComponent('截图.png') }, body: Buffer.from('image-fixture') });
+  const discarded = await uploadAsMember();
+  assert.equal(discarded.status, 201);
+  assert.equal((await memberApi(`/images/${discarded.json.data.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal(drafts.has(discarded.json.data.id), false);
+  const uploaded = await uploadAsMember();
+  assert.equal(uploaded.status, 201);
+  const memberImageId = uploaded.json.data.id;
+  assert.equal((await api(`/images/${memberImageId}`, { method: 'DELETE', headers: next })).status, 200);
+  assert.equal(drafts.get(memberImageId), 'member');
+  const memberSend = await memberApi('/turns', { method: 'POST', body: { ...submission, owner: 'admin', imageIds: [memberImageId] } });
+  assert.equal(memberSend.status, 202);
+  const own = memberSend.json.data;
+  assert.notEqual(own.conversationId, first.conversationId);
+  assert.equal(upstreamRuns.at(-1).owner, 'member');
+  const memberImagePath = `/conversations/${own.conversationId}/images/${memberImageId}`;
+  assert.equal((await memberApi(memberImagePath)).text, 'image-fixture');
+  assert.equal((await api(memberImagePath, { headers: next })).status, 404);
+  assert.equal((await memberApi(`/conversations/${own.conversationId}/images/image-1`)).status, 404);
+  assert.deepEqual((await memberApi('/conversations')).json.data.items.map(item => item.id), [own.conversationId]);
+  assert.equal((await memberApi(`/conversations/${own.conversationId}`)).json.data.turns[0].question, submission.text);
+  assert.equal((await api(`/conversations/${own.conversationId}`, { headers: next })).status, 404);
+  assert.equal((await memberApi('/turns', { method: 'POST', body: { ...submission, text: '跨账号', conversationId: first.conversationId } })).status, 404);
+  assert.equal((await memberApi(`/turns/${first.turnId}/retry`, { method: 'POST', body: { ...submission, conversationId: first.conversationId } })).status, 404);
+  assert.equal((await memberApi(streamPath({ ...first, conversationId: own.conversationId }))).status, 404);
+  assert.equal((await api(streamPath(own), { headers: next })).status, 404);
+  assert.equal((await api('/requests/first/stop', { method: 'POST', headers: next })).json.data.state, 'stopped');
+  assert.equal((await memberApi('/requests/first')).json.data.state, 'running');
+  assert.equal((await memberApi('/requests/first/stop', { method: 'POST' })).json.data.state, 'stopped');
+  assert.match((await memberApi(streamPath(own))).text, new RegExp(memberImageId));
+});
+
+test('Chat history requires an active login and stays private after logout', async t => {
+  const app = createApp({ enableLogger: false, config: { sqlitePath: ':memory:' } });
+  t.after(() => app.locals.db.close());
+  const { authRepo, db, tokenService } = app.locals;
+  const insertUser = db.prepare(`
+    INSERT INTO users (id, username, name, created_at, updated_at) VALUES (?, ?, ?, 'now', 'now')
+  `);
+  insertUser.run('admin', 'chery', '管理员');
+  insertUser.run('member', 'member', '普通用户');
+  const admin = tokenService.issueTokenPair(authRepo.findUserById('admin'));
+  const member = tokenService.issueTokenPair(authRepo.findUserById('member'));
+
+  db.prepare('INSERT INTO site_chat_links (user_id, conversation_id) VALUES (?, ?)').run('member', 'other-chat');
+  const root = '/api/chat/conversations';
+  const headers = { authorization: admin.accessToken };
+
+  assert.equal((await invokeApp(app, { url: root })).status, 401);
+  assert.equal((await invokeApp(app, { url: `${root}/unknown`, headers: { authorization: member.accessToken } })).status, 404);
+  const list = await invokeApp(app, { url: root, headers });
+  assert.equal(list.headers['cache-control'], 'no-store');
+  assert.deepEqual(list.json.data.items, []);
+  for (const method of ['GET', 'PATCH', 'DELETE']) {
+    const response = await invokeApp(app, { method, url: `${root}/other-chat`, headers, body: { title: '新标题' } });
+    assert.equal(response.status, 404);
+  }
+  assert.equal((await invokeApp(app, { url: `${root}?cursor=bad`, headers })).status, 400);
+  assert.equal((await invokeApp(app, { method: 'POST', url: '/api/logout', headers, body: { refreshToken: admin.refreshToken } })).status, 200);
+  assert.equal((await invokeApp(app, { url: root, headers })).status, 401);
+});
 
 function createSignedIdToken({
   privateKey,

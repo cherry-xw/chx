@@ -76,6 +76,10 @@ function loadConfig(overrides = {}) {
     accessTokenTtl,
     refreshTokenTtl,
     desktopInternalSecret,
+    siteChat: {
+      url: (overrides.siteChat?.url ?? process.env.SITE_CHAT_UPSTREAM_URL ?? '').trim(),
+      tokenFile: (overrides.siteChat?.tokenFile ?? process.env.SITE_CHAT_UPSTREAM_TOKEN_FILE ?? '').trim()
+    },
     pocketId: {
       issuer: pocketIdIssuer,
       clientId: pocketIdClientId,

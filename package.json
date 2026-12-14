@@ -1,6 +1,6 @@
 {
   "name": "cheryservice",
-  "version": "1.0.11",
+  "version": "1.0.22",
   "private": true,
   "engines": {
     "node": ">=22.12 <23"
@@ -14,7 +14,7 @@
     "dispose": "pm2 startOrRestart ecosystem.config.js",
     "serve:desktop": "nodemon ./desktop/bin/www.js",
     "start:desktop": "node ./desktop/bin/www.js",
-    "test": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/auth.test.js 'tests/desktop/*.test.js'"
+    "test": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/auth.test.js tests/chat-history.test.js 'tests/desktop/*.test.js'"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",

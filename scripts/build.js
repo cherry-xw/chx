@@ -5,7 +5,7 @@
  * 用法：npm run build
  *
  * 产物内容（dist/）：
- *   - 运行时目录：bin/、db/、routes/、utils/
+ *   - 运行时目录：bin/、db/、middleware/、routes/、utils/、desktop/
  *   - 运行时入口与配置：app.js、config.js、.env.example
  *   - 依赖清单：生产 package.json 与从根锁导出的 pnpm-lock.yaml
  */
@@ -16,7 +16,7 @@ const { createDesktopNotices } = require('../../../tools/desktop-notices.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
 
-const RUNTIME_DIRS = ['bin', 'db', 'routes', 'utils', 'desktop'];
+const RUNTIME_DIRS = ['bin', 'db', 'middleware', 'routes', 'utils', 'desktop'];
 const RUNTIME_FILES = ['app.js', 'config.js', 'ecosystem.config.js', '.env.example', '.env.desktop.example'];
 const DEV_ONLY_DEPS = new Set(['nodemon']);
 
@@ -47,16 +47,16 @@ function buildProductionPackageJson(pkgPath) {
 
 function buildProductionLockfile(source, dependencies) {
   if (!source.startsWith("lockfileVersion: '9.0'")) throw new Error('[build] Unsupported pnpm lockfile format');
-  const importer = source.match(/^  workspace\/backend:\n([\s\S]*?)(?=^  \S|^packages:)/m)?.[1];
-  const entries = importer?.match(/^    dependencies:\n([\s\S]*?)(?=^    \S|$(?![\s\S]))/m)?.[1];
+  const importer = source.match(/^ {2}workspace\/backend:\n([\s\S]*?)(?=^ {2}\S|^packages:)/m)?.[1];
+  const entries = importer?.match(/^ {4}dependencies:\n([\s\S]*?)(?=^ {4}\S|$(?![\s\S]))/m)?.[1];
   if (!entries) throw new Error('[build] Root lockfile has no backend dependencies');
-  const blocks = entries.match(/^      \S[^\n]*:\n(?:^        [^\n]*\n)*/gm) || [];
+  const blocks = entries.match(/^ {6}\S[^\n]*:\n(?:^ {8}[^\n]*\n)*/gm) || [];
   const selected = [];
   const found = new Set();
   for (const block of blocks) {
     const name = block.split(':\n')[0].trim().replace(/^['"]|['"]$/g, '');
     if (!Object.hasOwn(dependencies, name)) continue;
-    const specifier = block.match(/^        specifier: (.+)$/m)?.[1].replace(/^['"]|['"]$/g, '');
+    const specifier = block.match(/^ {8}specifier: (.+)$/m)?.[1].replace(/^['"]|['"]$/g, '');
     if (specifier !== dependencies[name]) throw new Error(`[build] Lockfile specifier mismatch: ${name}`);
     found.add(name);
     selected.push(block);
