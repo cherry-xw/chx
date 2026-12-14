@@ -102,7 +102,7 @@ npm run dispose    # 在服务器端通过本地 pm2 启动并开启代码监听
 1. **本地构建与推送（`pnpm deploy:backend`）**：
    - 读取 `workspace/backend/.env` 中的 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_REMOTE_DIR`（默认约定为 `/var/www/chery-backend/`），并校验目标为公网地址。
    - 自动递增 `workspace/backend/package.json` 的末位修订号（patch：`X.Y.Z` → `X.Y.(Z+1)`；前端 `pnpm deploy:frontend` 同理在构建前自动递增 `workspace/frontend/package.json` 的末位修订号并注入 `__APP_VERSION__`）。
-   - 调用`build.js`将运行时代码（含独立`desktop/`）、环境模板、生产版`package.json`、从根锁导出的生产`pnpm-lock.yaml`及桌面许可通知输出到`workspace/backend/dist/`；具体复制边界见`RUNTIME_DIRS`/`RUNTIME_FILES`，manifest由`buildProductionPackageJson`生成（含`pm2`，不含`nodemon`）。运行基线及两进程配置见[桌面部署指南](../desktop/deployment.md)。
+   - 调用`build.js`将运行时代码（含认证中间件和独立`desktop/`）、环境模板、生产版`package.json`、从根锁导出的生产`pnpm-lock.yaml`及桌面许可通知输出到`workspace/backend/dist/`；具体复制边界见`RUNTIME_DIRS`/`RUNTIME_FILES`，manifest由`buildProductionPackageJson`生成（含`pm2`，不含`nodemon`）。运行基线及两进程配置见[桌面部署指南](../desktop/deployment.md)。
    - 通过 `rsync -az --delete` 将 `dist/` 同步至 `/var/www/chery-backend/`，同时通过 `--exclude` 保护服务端的 `.env`、`data/`、`*.db*` 与 `node_modules/`。
     - 推送完成后自动发起请求轮询核验 `https://${host}/api/version`（默认最多尝试 6 次，等待服务端 PM2 重载完毕），确认线上版本号与本地递增后的 `package.json` `version` 一致后完成部署闭环。
 2. **服务端首次启动与监听自启**：
@@ -112,7 +112,7 @@ npm run dispose    # 在服务器端通过本地 pm2 启动并开启代码监听
    cp -n .env.example .env
    npm run dispose        # 等价于 pm2 startOrRestart ecosystem.config.js
    ```
-   - `ecosystem.config.js` 默认开启 `watch`（监听 `bin`、`db`、`routes`、`utils`、`app.js`、`config.js`、`package.json`，`watch_delay: 2000`），并忽略 `data/`、`*.db*`、`node_modules/`、`.env`。
+   - `ecosystem.config.js` 默认开启 `watch`（监听 `bin`、`db`、`middleware`、`routes`、`utils`、`app.js`、`config.js`、`package.json`，`watch_delay: 2000`），并忽略 `data/`、`*.db*`、`node_modules/`、`.env`。
     - 服务端首次启动后（`watching: enabled`），后续本地执行 `pnpm deploy:backend` 推送更新，服务端 PM2 会在同步完成后自动重启为最新服务；日常可使用 `npx pm2 status`、`npx pm2 logs chery` 查看状态与日志。
      - 此自动重载只针对站点进程，不包含独立桌面服务；桌面首次配置、依赖安装及后续显式重启遵守[实际发布与后续更新](../desktop/deployment.md#11-实际发布与后续更新)。不要因为`/api/version`校验通过就认为桌面已重载。
 

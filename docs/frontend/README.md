@@ -1,6 +1,6 @@
 # 页面布局
 
-本领域维护首页、个人服务与 MQTT 工作台的布局和响应式行为，以及应用页签边界、主题外观设置与首屏依赖加载，不定义 MQTT 协议或设备接口。
+本领域维护首页、个人服务、站内 Chat 与 MQTT 工作台的布局和响应式行为，以及应用页签边界、主题外观设置与首屏依赖加载，不定义 MQTT 协议或设备接口。
 
 ## 任务定位
 
@@ -14,6 +14,8 @@
 | 调整外部站点与搜索打开方式 | [打开方式状态](../../workspace/frontend/src/stores/link-opening.ts)：`useLinkOpeningStore`；[首页](../../workspace/frontend/src/pages/main/entrance/index.vue)：`.opening-mode`；[站点条目](../../workspace/frontend/src/pages/main/entrance/SiteCard.vue)；[顶部搜索](../../workspace/frontend/src/pages/main/entrance/search.vue)：`search` | `npm run test:frontend`；两种打开方式、刷新恢复、跨标签同步与键盘操作人工检查 |
 | 调整工作台分栏、报文详情位置 | [工作台样式](../../workspace/frontend/src/pages/main/mqtt/workspace.css)：`.workspace-grid`、`.data-column`、`.monitor-panel.has-selection`；[消息视图](../../workspace/frontend/src/pages/main/mqtt/MessageMonitor.vue) | `npm run build:frontend`；连接区、主题列表、消息详情人工检查 |
 | 调整应用可用内容区 | [应用容器](../../workspace/frontend/src/components/layer/container.vue)：`.main-column`；[标签容器](../../workspace/frontend/src/components/layer/TabManage.vue)：`.fill-content` | 展开/收起侧栏，检查横向溢出与键盘顺序 |
+| 调整站内 Chat 正文、分支与输入区 | `chat` 命名路由（站点左侧目录树）；[站内 Chat 工作区](../../workspace/frontend/src/features/chat/ChatWorkspace.vue)：`ChatWorkspace`；[对话展示模型](../../workspace/frontend/src/features/chat/conversation.ts)：`getConversationPath`。Markdown 禁用原始 HTML 和远程媒体，仅启用无凭据 HTTP(S) 链接。上线进度见[当前计划](../plan/site-chat/README.md) | [Chat 定向回归](../../workspace/frontend/tests/chat-conversation.test.mjs)、`npm run test:frontend`；实机验收见计划 |
+| 调整站内 Chat 准入、历史或删除 | [站内 Chat 历史](chat-history.md) | `npm run test:backend` |
 | 维护首页备案号与版本号 | [首页](../../workspace/frontend/src/pages/main/entrance/index.vue)：`.entrance-footer`；[构建配置](../../workspace/frontend/vite.config.ts) | `npm run test:frontend`、`npm run build:frontend`；检查备案号、版本号与页脚提示同行及键盘访问 |
 | 调整首页面板与分类聚焦定位 | [首页](../../workspace/frontend/src/pages/main/entrance/index.vue)：`showCategoryDetails`；[条目](../../workspace/frontend/src/pages/main/entrance/SiteCard.vue)：`.site-copy` | `npm run test:frontend`；区块详情打开、关闭与焦点恢复人工检查 |
 | 调整固定首页页签 | [标签容器](../../workspace/frontend/src/components/layer/TabManage.vue)：`sortableTabs` | `npm run build:frontend`；直接进入其他页面、拖动与关闭页签人工检查 |
@@ -68,6 +70,22 @@ noVNC 的个人服务入口目标是统一打开小主机控制页，而非直�
 业务页面保持路由动态导入；首页在空闲或悬停、聚焦个人服务入口时预取该路由分块，不把个人服务加入首屏静态依赖。Element Plus 组件与对应 `element-plus/es/components/<组件>/style/css` 在使用方显式导入，消息和通知服务同样在调用模块导入样式；不在应用入口全量安装组件库或导入完整样式。中文配置由 `App.vue` 的 `ElConfigProvider` 统一提供，基础样式与暗色变量由应用入口加载。
 
 图标由使用方显式导入；导航元数据中的字符串图标通过 `navIcons` 有限映射解析，新增导航图标需同步映射。Slicksort 固定使用 ESM 入口，避免 UMD 的 CommonJS Vue 依赖引入浏览器不需要的模板编译器。首屏体积以入口、Header、首页及其全部静态依赖的去重总量为准，不能只比较入口文件大小。
+
+### 站内 Chat
+
+站内 Chat 填满应用内容区，正常尺寸一屏显示，长内容在各自栏内滚动。默认优先给中央对话留宽，宽屏可拖动分隔线或用方向键调整历史栏和分支树栏宽度；窄屏将两栏收进独立抽屉。手机软键盘展开时依据可视视口缩短工作区。左栏按本地日期分组显示会话标题与更新时间。
+
+首次读取模型或恢复会话时，对话区居中显示加载指示；历史栏首次读取也显示同类指示。模型加载期间可以输入草稿，完成后立即撤去指示；减少动态效果或关闭站点动效时显示静态图标。
+
+侧栏和页签入口显示「聊天」。模型、历史列表或当前会话读取失败时，对话区居中提示，历史栏仅显示自身的读取错误。对话区的「重试」一次刷新模型、历史列表和当前会话；读取失败或重试期间保留草稿并禁用发送。单条回答的重试入口放在该回答内。
+
+上游开放图片能力时，登录用户可在输入框选择、粘贴或拖入本地图片。一张图片上传完成后可留空发送；附多张图时发送区提示填写文字。缩略图上显示圆形上传进度，待发送图片可从右上角移除，上传失败可重试。附图随提问受理后才进入历史。点击草稿或消息中的图片可放大预览，同组图片可左右切换；文件名和序号显示在预览底部。历史缩略图和放大图读取时在图片区域内显示居中加载指示，失败可重试；动效遵循站点开关和减少动态效果偏好。[图片附件契约](chat-history.md#图片附件)维护读取、历史和清理边界。
+
+右侧圆点和连线展示父子关系，大树可在栏内横纵滚动。当前分支从根到叶的节点与连线全部高亮。悬停或键盘聚焦圆点，在节点旁的浮层显示对应用户消息。点击叶节点打开它所在的完整分支并定位该消息；点击父节点时，若它在当前路径上则只定位，否则打开它最左侧叶节点所在的完整分支，并定位所点父节点。定位时在目标消息上方留白，确保消息及其操作按钮完整可见。树导航始终显示到叶节点。
+
+助手回答在生成时和终态都以 Markdown 排版。长文限制行长，标题、重点、列表和引用使用站点主题色区分层次；宽表格与代码块在各自区域横向滚动。生成时链接和复制控件保持锁定；复制原文保留 Markdown，复制显示保留渲染结构。
+
+消息框右上角同排显示复制图标，用户消息额外显示返回箭头「撤回并编辑」，图标悬停显示操作名称；同一操作栏左侧显示本地发送时间。分支节点浮层也显示发送时间及上下文估算（数值、上限和百分比）。撤回回填原问题，重发在原轮次同一层创建分支，保留旧问答与后代。进入 Chat 和撤回时自动聚焦输入框。模型、思考档和联网搜索同排，统一字号和控件高度；前两项使用组件库下拉框。可用时联网搜索以可高亮标签开启，按本站账号记住本机选择；实际发送仍受模型和档位能力约束。生成时发送原位切换为停止，生成锁同时约束树、撤回、复制、步骤详情、来源链接和输入区，新建仍可使用。只有新到达的活动步骤和首次点开的详情可逐字呈现，遵循站点动效偏好；历史恢复可静态显示。服务契约见[站内 Chat 历史](chat-history.md)，上线和实机验收见[站内 Chat 计划](../plan/site-chat/README.md)。
 
 GSAP 核心通过 [动效加载器](../../workspace/frontend/src/utils/motion-engine.ts) 的 `loadMotionEngine` 动态加载，仅用于文字反馈等交互动效，并在动效允许且有可见目标时请求；静置重点编排使用原生定时器，不启动常驻 GSAP 时间线。不全量引入插件，也不让首页静态依赖携带动画引擎。加载失败保留内容与原生交互。GSAP context 限定组件作用域，卸载时 revert；文字仅在首次鼠标交互时拆字，避免对整个目录预先扩张 DOM。边框与图形优先动画 transform/opacity；文字高光仅对当前重点或悬浮名称执行小范围 background-position 绘制，不对正文或全列表持续重绘。
 

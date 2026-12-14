@@ -18,6 +18,8 @@
 
 ## 核心契约
 
+Express 路由通过[认证中间件](../../workspace/backend/middleware/auth.js)的 `createAuthGuards` 复用账号、稳定会话和管理员校验。Chat 的准入行为见[站内 Chat 历史](../frontend/chat-history.md)。
+
 ### 1. 认证与管理接口（统一 `{ data, status, msg }` 响应）
 
 | 接口 | 鉴权 | 说明 |
