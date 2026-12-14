@@ -34,6 +34,10 @@ const fixture = `data:text/javascript,${encodeURIComponent(`
     if (f().historyWait) await f().historyWait;
     return { commits: [{ hash: String(offset), title: 'submit ' + offset, author: 'Author', time: '2026-11-19T10:00:00Z', message: 'full message ' + offset }], nextOffset: offset === 0 ? 20 : null };
   };
+  export const getTerminalGitCommitFiles = async (...args) => {
+    f().fileReads.push(args);
+    return f().readCommitFiles(args[2].commit);
+  };
   export default { render() { return null; } };
 `)}`
 const hooks = registerHooks({
@@ -62,7 +66,7 @@ class Element {
   closest(selector) {
     return String(this.props?.class).split(' ').includes(selector.slice(1)) ? this : parentOf.get(this)?.closest(selector)
   }
-  querySelector() { return walk(this, node => node.props?.class === 'row-main') }
+  querySelector(selector) { return walk(this, node => selector === 'button' ? node.tag === 'button' : node.props?.class === 'row-main') }
   getBoundingClientRect() { return { left: 12, bottom: 44 } }
 }
 const parentOf = new WeakMap()
@@ -230,6 +234,79 @@ test('Git sidebar recovers from a missing route, keeps group actions separate an
   assert.equal(status('git-unstaged'), '3 个文件')
   assert.equal(status('git'), '')
   assert.equal(Boolean(prop('aria-label', '暂存全部')?.props.disabled), true)
+})
+
+test('commit rows disclose their own files on demand, reuse results and discard old history responses', async t => {
+  const h = await mountDirectory(t)
+  h.repo = { root: '/repo', branch: 'main', head: 'head', version: 'v1', entries: [] }
+  h.pages = []
+  h.fileReads = []
+  let readFirst
+  const firstFiles = new Promise(resolve => { readFirst = resolve })
+  h.readCommitFiles = hash => {
+    if (hash === '0') return firstFiles
+    throw new Error('读取超时')
+  }
+  const click = (key, value) => {
+    const element = h.prop(key, value)
+    element.props.onClick({ currentTarget: element })
+  }
+  const disclosure = hash => h.prop('aria-controls', `w-commit-${hash}`)
+  const panel = hash => h.prop('id', `w-commit-${hash}`)
+  const textIn = (hash, text) => Boolean(walk(panel(hash), node => node.text === text))
+
+  click('id', 'w-git-tab'); await turn()
+  click('aria-controls', 'w-git-history'); await turn()
+  assert.equal(disclosure('0').props['aria-expanded'], false)
+  assert.equal(panel('0').style.display, 'none')
+  assert.equal(disclosure('0').tag, 'button')
+  assert.deepEqual(h.fileReads, [])
+
+  click('aria-controls', 'w-commit-0'); await turn()
+  assert.equal(disclosure('0').props['aria-expanded'], true)
+  assert.equal(parentOf.get(disclosure('0')) === parentOf.get(panel('0')), true)
+  assert.deepEqual(h.fileReads, [['d', 'c', { cwd: '/repo', root: '/repo', commit: '0' }, h.context]])
+  assert.equal(textIn('0', '正在读取变更文件…'), true)
+  const more = walk(h.prop('id', 'w-git-history'), node => node.tag === 'button' && node.text === '加载更多')
+  assert.equal(Boolean(more), true)
+  more.props.onClick({}); await turn()
+  assert.deepEqual(h.pages, [0, 20])
+  assert.equal(disclosure('20').props['aria-expanded'], false)
+  click('aria-controls', 'w-commit-20'); await turn()
+  assert.equal(textIn('20', '读取超时'), true)
+  assert.equal(textIn('0', '正在读取变更文件…'), true)
+
+  click('aria-controls', 'w-commit-0'); await turn()
+  assert.equal(panel('0').style.display, 'none')
+  click('aria-controls', 'w-commit-0'); await turn()
+  readFirst({ files: [{ path: 'src/deep/file.txt', status: 'M' }] }); await turn()
+  assert.equal(textIn('0', 'src/deep/file.txt'), true)
+  assert.equal(textIn('0', 'full message 0'), true)
+  assert.equal(h.prop('data-status', 'M').props.title, '修改')
+  click('aria-controls', 'w-commit-0'); await turn()
+  assert.equal(textIn('0', 'src/deep/file.txt'), false)
+  click('aria-controls', 'w-commit-0'); await turn()
+  assert.equal(textIn('0', 'src/deep/file.txt'), true)
+
+  const retry = walk(panel('20'), node => node.tag === 'button')
+  assert.equal(Boolean(retry), true)
+  h.readCommitFiles = () => ({ files: [] })
+  retry.props.onClick({ currentTarget: retry }); await turn()
+  assert.equal(h.focus === disclosure('20'), true)
+  assert.equal(textIn('20', '该提交没有文件变更'), true)
+  assert.deepEqual(h.fileReads.map(args => args[2].commit), ['0', '20', '20'])
+
+  click('aria-label', '刷新 Git 状态与历史'); await turn()
+  let finishOld
+  h.readCommitFiles = () => new Promise(resolve => { finishOld = resolve })
+  click('aria-controls', 'w-commit-0'); await turn()
+  click('aria-label', '刷新 Git 状态与历史'); await turn()
+  assert.equal(disclosure('0').props['aria-expanded'], false)
+  h.readCommitFiles = () => ({ files: [{ path: 'current.txt', status: 'A' }] })
+  click('aria-controls', 'w-commit-0'); await turn()
+  finishOld({ files: [{ path: 'stale.txt', status: 'D' }] }); await turn()
+  assert.equal(textIn('0', 'current.txt'), true)
+  assert.equal(textIn('0', 'stale.txt'), false)
 })
 
 async function mountDirectory(t, windowIds = ['w']) {

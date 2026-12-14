@@ -790,6 +790,10 @@ export interface TerminalGitCommit {
   title: string
   message: string
 }
+export interface TerminalGitCommitFile {
+  path: string
+  status: 'A' | 'M' | 'D' | 'T'
+}
 export type TerminalGitScope = { kind: 'group' } | { kind: 'folder'; path: string } | { kind: 'files'; paths: string[] }
 export type TerminalGitAction = 'stage' | 'unstage'
 
@@ -807,6 +811,12 @@ export function updateTerminalGitIndex(desktopId: string, connectionId: string,
 export function getTerminalGitHistory(desktopId: string, connectionId: string,
   body: { cwd: string; root: string; head: string | null; offset: number }, context: DesktopRequestContext) {
   return requestDesktopJson<{ commits: TerminalGitCommit[]; nextOffset: number | null }>(`/connections/${connectionId}/git/history`, {
+    method: 'POST', desktopId, context, body
+  })
+}
+export function getTerminalGitCommitFiles(desktopId: string, connectionId: string,
+  body: { cwd: string; root: string; commit: string }, context: DesktopRequestContext) {
+  return requestDesktopJson<{ files: TerminalGitCommitFile[] }>(`/connections/${connectionId}/git/history`, {
     method: 'POST', desktopId, context, body
   })
 }

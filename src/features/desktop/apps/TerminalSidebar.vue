@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
 import DesktopIcon from '../shell/DesktopIcon.vue'
 import { openDesktopContextMenu, type DesktopContextMenuItem, type DesktopContextMenuQuickAction } from '../shell/contextMenu'
 import { desktopMessageBox } from '../shell/desktopDialogs'
@@ -9,8 +9,8 @@ import { fileSessionFor, sortFileEntries } from './fileSession'
 import { fileViewer, resolveFileOpen, statFileOpenTarget } from './fileTypes'
 import { gitAbsolutePath, gitRows, gitStatusSymbol, gitStatusText, type GitGroup, type GitTreeRow } from './terminalSidebarTree'
 import {
-  DesktopClientError, getTerminalGitHistory, getTerminalGitStatus, updateTerminalGitIndex,
-  type DesktopRequestContext, type FileEntryDto, type TerminalGitCommit, type TerminalGitEntry, type TerminalGitRepository, type TerminalGitScope
+  DesktopClientError, getTerminalGitCommitFiles, getTerminalGitHistory, getTerminalGitStatus, updateTerminalGitIndex,
+  type DesktopRequestContext, type FileEntryDto, type TerminalGitCommit, type TerminalGitCommitFile, type TerminalGitEntry, type TerminalGitRepository, type TerminalGitScope
 } from '@/api/desktop'
 
 const props = defineProps<{
@@ -20,6 +20,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: []; readDirectory: [] }>()
 type Section = GitGroup | 'history'
+type CommitFilesState = { kind: 'loading' } | { kind: 'loaded'; files: TerminalGitCommitFile[] } | { kind: 'error'; message: string }
 type FileClip = { mode: 'copy' | 'cut'; entry: FileEntryDto }
 type FileDraft = {
   kind: 'file' | 'directory' | 'rename'; directory: string; anchor: string; entry?: FileEntryDto; name: string; error: string
@@ -63,8 +64,11 @@ const commits = shallowRef<TerminalGitCommit[]>([])
 const nextOffset = ref<number | null>(0)
 const historyLoading = ref(false)
 const historyError = ref('')
-const detail = shallowRef<TerminalGitCommit | null>(null)
-const pinnedDetail = ref('')
+const openCommits = reactive(new Set<string>())
+const commitFiles = shallowReactive(new Map<string, CommitFilesState>())
+const historyRows = computed(() => commits.value.map(commit => ({
+  commit, open: openCommits.has(commit.hash), change: commitFiles.get(commit.hash)
+})))
 let pathRevision = 0
 let gitRevision = 0
 let historyRevision = 0
@@ -73,6 +77,7 @@ let resize: { pointer: number; y: number; before: Section; after: Section; a: nu
 const folderLabel = '读取终端目录：在当前终端执行一次 pwd，并将左侧切换到该路径。请在空白命令提示符下使用。'
 
 const available = computed(() => props.connected && props.isCurrent())
+const canReadCommitFiles = computed(() => available.value && props.visible && !pendingPath.value)
 const directoryActive = computed(() => props.visible && available.value && tab.value === 'directory' && !pendingPath.value)
 const canEditFiles = computed(() => directoryActive.value && !refreshingDirectory.value && !props.reading && !fileWrite.value && !confirmingDelete.value)
 watch(available, () => { fileEpoch++; fileClipboard.value = null }, { flush: 'sync' })
@@ -413,8 +418,8 @@ function clearHistory() {
   historyError.value = ''
   commits.value = []
   nextOffset.value = 0
-  detail.value = null
-  pinnedDetail.value = ''
+  openCommits.clear()
+  commitFiles.clear()
 }
 
 function setRepository(next: TerminalGitRepository | null, reset = false) {
@@ -535,7 +540,6 @@ function selectTab(next: 'directory' | 'git') {
   if (tab.value === next) return
   tab.value = next
   if (next === 'git') void refreshGit()
-  else closeDetail()
 }
 
 function onTabKey(event: KeyboardEvent) {
@@ -616,10 +620,7 @@ function sectionSummary(section: Section) {
 function actionIcon(group: GitGroup) { return group === 'staged' ? 'undo' : 'plus' }
 function toggleSection(section: Section) {
   collapsed[section] = !collapsed[section]
-  if (section === 'history') {
-    if (collapsed.history) closeDetail()
-    else if (nextOffset.value === 0) void loadHistory()
-  }
+  if (section === 'history' && !collapsed.history && nextOffset.value === 0) void loadHistory()
 }
 
 async function loadHistory() {
@@ -645,12 +646,31 @@ function scrollHistory(event: Event) {
   const body = event.currentTarget as HTMLElement
   if (!historyError.value && body.scrollHeight - body.scrollTop - body.clientHeight < 64) void loadHistory()
 }
-function closeDetail() { detail.value = null; pinnedDetail.value = '' }
-function showDetail(commit: TerminalGitCommit) { if (!pinnedDetail.value) detail.value = commit }
-function hideDetail(commit: TerminalGitCommit) { if (!pinnedDetail.value && detail.value?.hash === commit.hash) detail.value = null }
-function toggleDetail(commit: TerminalGitCommit) {
-  if (pinnedDetail.value === commit.hash) closeDetail()
-  else { pinnedDetail.value = commit.hash; detail.value = commit }
+function toggleCommit(hash: string) {
+  if (openCommits.delete(hash)) return
+  openCommits.add(hash)
+  if (!commitFiles.has(hash)) void loadCommitFiles(hash)
+}
+async function loadCommitFiles(hash: string) {
+  const repository = repo.value, state = commitFiles.get(hash)
+  if (!repository || !canReadCommitFiles.value || state?.kind === 'loading' || state?.kind === 'loaded') return
+  const revision = historyRevision, pending: CommitFilesState = { kind: 'loading' }
+  commitFiles.set(hash, pending)
+  try {
+    const result = await getTerminalGitCommitFiles(props.desktopId, props.connectionId,
+      { cwd: root.value, root: repository.root, commit: hash }, props.context)
+    if (current() && revision === historyRevision) commitFiles.set(hash, { kind: 'loaded', files: result.files })
+  } catch (error) {
+    if (current() && revision === historyRevision) commitFiles.set(hash, { kind: 'error', message: gitErrorMessage(error) })
+  } finally {
+    if (commitFiles.get(hash) === pending) commitFiles.delete(hash)
+  }
+}
+function retryCommitFiles(hash: string, event: MouseEvent) {
+  // The retry button is replaced by the loading state; return focus to its disclosure.
+  const button = event.currentTarget as HTMLButtonElement
+  button.closest('.commit-item')?.querySelector('button')?.focus()
+  void loadCommitFiles(hash)
 }
 const commitTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' })
 function commitTime(time: string) { return commitTimeFormat.format(new Date(time)) }
@@ -697,7 +717,7 @@ onBeforeUnmount(() => { disposed = true; pathRevision++; gitRevision++; historyR
 </script>
 
 <template>
-  <aside class="terminal-sidebar" aria-label="终端目录与 Git" @keydown.esc="closeDetail">
+  <aside class="terminal-sidebar" aria-label="终端目录与 Git">
     <div class="sidebar-tabs">
       <div class="sidebar-tablist" role="tablist" aria-label="终端侧栏" @keydown="onTabKey">
         <button v-for="name in (['directory', 'git'] as const)" :id="`${windowId}-${name}-tab`" :key="name" type="button" role="tab" :aria-selected="tab === name" :aria-controls="`${windowId}-${name}`" :tabindex="tab === name ? 0 : -1" @click="selectTab(name)">
@@ -785,10 +805,36 @@ onBeforeUnmount(() => { disposed = true; pathRevision++; gitRevision++; historyR
           <div v-show="!collapsed[section]" :id="`${windowId}-git-${section}`" :ref="el => setBody(section, el)" class="scroll-body group-body" :aria-busy="sectionBusy(section)" @scroll.passive="section === 'history' && scrollHistory($event)">
             <template v-if="section === 'history'">
               <ul class="tree-list" aria-label="提交历史">
-                <li v-for="commit in commits" :key="commit.hash" @pointerleave="hideDetail(commit)">
-                  <button type="button" class="row commit-row" :aria-describedby="detail?.hash === commit.hash ? `${windowId}-commit-detail` : undefined" @pointerenter="showDetail(commit)" @focus="showDetail(commit)" @blur="hideDetail(commit)" @click="toggleDetail(commit)">
+                <li v-for="{ commit, open, change } in historyRows" :key="commit.hash" class="commit-item">
+                  <button type="button" class="row commit-row" :title="commit.title || '无标题提交'" :aria-expanded="open" :aria-controls="`${windowId}-commit-${commit.hash}`" @click="toggleCommit(commit.hash)">
+                    <DesktopIcon name="chevron" :size="12" :class="{ side: !open }" />
                     <span class="clip">{{ commit.title || '无标题提交' }}</span><time :datetime="commit.time">{{ commitTime(commit.time) }}</time>
                   </button>
+                  <div v-show="open" :id="`${windowId}-commit-${commit.hash}`" class="commit-detail">
+                    <template v-if="open">
+                      <div class="commit-meta">{{ commit.author }} · <time :datetime="commit.time">{{ commit.time }}</time> · <code>{{ commit.hash }}</code></div>
+                      <p v-if="change?.kind === 'loading'" class="commit-status" role="status">正在读取变更文件…</p>
+                      <template v-else-if="change?.kind === 'loaded'">
+                        <p class="commit-status" role="status">{{ change.files.length ? `${change.files.length} 个变更文件` : '该提交没有文件变更' }}</p>
+                        <ul v-if="change.files.length" class="tree-list" aria-label="变更文件">
+                          <li v-for="file in change.files" :key="`${file.status}:${file.path}`" class="commit-file">
+                            <DesktopIcon name="file" :size="14" />
+                            <span class="commit-file-path">{{ file.path }}</span>
+                            <span class="status-letter" :data-status="file.status" :title="gitStatusText(file.status)">
+                              <span aria-hidden="true">{{ file.status }}</span><span class="sr-only">{{ gitStatusText(file.status) }}</span>
+                            </span>
+                          </li>
+                        </ul>
+                      </template>
+                      <template v-else>
+                        <p v-if="change?.kind === 'error'" class="commit-status error" role="status">{{ change.message }}</p>
+                        <div class="history-footer">
+                          <button type="button" :disabled="!canReadCommitFiles" @click="retryCommitFiles(commit.hash, $event)">{{ change?.kind === 'error' ? '重试读取变更文件' : '读取变更文件' }}</button>
+                        </div>
+                      </template>
+                      <pre v-if="commit.message.trim() !== commit.title">{{ commit.message }}</pre>
+                    </template>
+                  </div>
                 </li>
               </ul>
               <div v-if="nextOffset !== null" class="history-footer">
@@ -814,11 +860,6 @@ onBeforeUnmount(() => { disposed = true; pathRevision++; gitRevision++; historyR
             </template>
           </div>
         </section>
-      </div>
-      <div v-if="detail" :id="`${windowId}-commit-detail`" class="commit-detail" :class="{ pinned: pinnedDetail }" :role="pinnedDetail ? 'region' : 'tooltip'" aria-label="提交详情">
-        <button v-if="pinnedDetail" type="button" class="icon-button detail-close" aria-label="关闭提交详情" @click="closeDetail"><DesktopIcon name="close" :size="15" /></button>
-        <strong>{{ detail.title || '无标题提交' }}</strong><div>{{ detail.author }} · {{ detail.time }}</div><code>{{ detail.hash }}</code>
-        <pre>{{ detail.message }}</pre>
       </div>
     </div>
   </aside>
@@ -905,12 +946,18 @@ time { color: var(--color-text-secondary); font-weight: 400; flex: none; font-va
 .git-file-label > .clip { flex: 0 1 auto; }
 .git-parent-name { max-inline-size: 40%; color: var(--color-text-muted); font-size: 11px; }
 .commit-row time { font-size: 11px; }
+.commit-row[aria-expanded='true'] { background: var(--color-accent-soft); }
 .history-footer { display: grid; gap: 4px; justify-items: start; }
 .history-footer button { border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-background-soft); padding: 4px 8px; cursor: pointer; }
-.commit-detail { position: absolute; z-index: 2; inset: auto 8px 8px; max-height: min(60%, 300px); padding: 8px; overflow: auto; overflow-wrap: anywhere; pointer-events: none; border: 1px solid var(--color-border-hover); border-radius: 8px; background: var(--color-surface); box-shadow: var(--color-card-shadow); }
-.commit-detail.pinned { pointer-events: auto; }
+.commit-detail { padding: 4px 8px 8px 24px; overflow-wrap: anywhere; background: var(--color-background-soft); }
+.commit-meta, .commit-status { color: var(--color-text-secondary); }
+.commit-status { margin: 4px 0; }
+.commit-status.error { color: var(--color-state-danger-fg); }
+.commit-file { display: flex; align-items: center; gap: 4px; min-height: var(--row-min-height); }
+.commit-file svg { flex: none; }
+.commit-file-path { flex: 1; min-width: 0; white-space: pre-wrap; }
+.commit-detail .history-footer { padding-inline: 0; }
 .commit-detail pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; }
-.detail-close { float: right; }
 @media (prefers-reduced-motion: no-preference) {
   .folder-loading svg { animation: terminal-folder-spin 1s linear infinite; }
   @keyframes terminal-folder-spin { to { transform: rotate(360deg); } }
