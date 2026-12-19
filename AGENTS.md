@@ -23,6 +23,8 @@
 
 本区是项目配置的唯一维护位置：通用规则包只定义角色与触发条件，所有项目参数在此填写或由此链接；文档总索引只提供对应导航，不复制本区内容。本区必须包含以下各项，没有对应内容时明确写“无”：
 
+ESP-01S MQTT V1 设备接入、控制、反馈与部署路由：[继电器控制](docs/iot/README.md)。
+
 1. **领域路由**：文档总入口为 [docs/README.md](docs/README.md)；首页、个人服务、MQTT 的布局、响应式、应用页签及首屏依赖加载调整直达 [页面布局](docs/frontend/README.md)；本地密码与 Pocket ID OIDC 登录、SQLite 用户与双 Token 自动刷新直达 [多用户认证](docs/auth/README.md)；SSH 应用桌面、窗口、Terminal、文件传输编辑及 Ubuntu 系统能力直达 [SSH 桌面需求开发规格](docs/desktop/README.md)。SSH桌面UI设计或修改须先读[桌面设计语言](docs/desktop/DESIGN.md)，再按领域入口核对当前设计稿及确认状态；组件应复用其语义与构成规则，不以局部CSS惯例替代设计标准，新增标尺先纳入设计并按项目流程确认。其余业务模块从 [开发与提交规范](#7-项目协作规范) 定位，尚未建立独立领域 README；`docs/superpowers/` 为历史资料，不视为现行领域导航。其他缺失路由按存量项目梳理指南渐进补齐。
 2. **源码与测试根**：前端业务代码 `workspace/frontend/src/`（pages、components、composables、stores、api、utils、data、db、router），测试根 `workspace/frontend/tests/`；后端业务代码 `workspace/backend/`（db、routes、utils、middleware），测试根 `workspace/backend/tests/`；生成代码：无。
 3. **验证入口**：`npm run test:frontend`（首页、主题及桌面状态/组件回归）、`npm run test:backend`（SQLite、双 Token / OIDC 及桌面服务/helper替身回归）、`npm run type-check:frontend`（vue-tsc）、`npm run build:frontend`（类型检查+生产构建）、`npm run build:backend`（后端发布包构建）、`npm run lint:frontend` / `npm run format:frontend`（ESLint / Prettier）；本机直连新增`npm run test:browser-extension`、`npm run type-check:browser-extension`、`npm run test:local-runtime`、`npm run build:desktop-core`、`npm run build:frontend:desktop`、`npm run build:browser-extension`、`npm run build:local-runtime`及仅Windows的`npm run package:local-runtime:win`（显式准备输入，见local-runtime发布说明）。允许自动化范围：上述命令，仍服从用户本轮验证限制。所有 `node --test` 调用必须保留 `--max-old-space-size=1024 --test-concurrency=2` 内存与并发上限保护，严禁裸跑无内存限制的测试子进程。

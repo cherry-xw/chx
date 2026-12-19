@@ -6,6 +6,7 @@
 | --- | --- |
 | 拉取、初始化、日常开发与前后端构建部署命令 | [Monorepo 使用指南](guides/monorepo.md) |
 | 调整首页、个人服务、站内 Chat、MQTT 工作台的布局、应用页签与首屏依赖加载 | [页面布局](frontend/README.md) |
+| 对接 ESP-01S、维护 MQTT Broker、设备权限及实时控制 | [继电器控制](iot/README.md) |
 | 调整站内 Chat 账号隔离、共享历史、图片附件及流式回复 | [站内 Chat 准入与历史](frontend/chat-history.md) |
 | 调整本地密码与 Pocket ID OIDC 登录、SQLite 多用户与双 Token 自动刷新 | [多用户认证](auth/README.md) |
 | 开发 SSH 应用桌面、Terminal、文件管理及 Ubuntu 系统控制 | [SSH 桌面需求开发规格](desktop/README.md) |

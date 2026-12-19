@@ -2,7 +2,11 @@
 
 本领域维护前后端多用户认证与受控准入体系：支持本地账号密码登录、基于管理员（`chery`）邀请码的受控注册、以及 Pocket ID OIDC（Authorization Code + PKCE）登录与在线配置；后端使用 SQLite（`better-sqlite3`）持久化多用户身份、邀请码、系统认证配置与 Refresh Token 会话，前端基于 `chery-fetch` 洋葱中间件实现双 Token（`accessToken` + `refreshToken`）无感自动刷新，并提供管理员专用页面（`/main/admin`）。
 
+主站生产构建通过 [云端地址](../../workspace/frontend/src/api/cloudOrigin.ts) 统一选择 API、刷新、登录和长连接目标。生产 API 只接受 `FRONTEND_ORIGIN` 对应的 HTTPS 浏览器来源，仍单独鉴权。回调 URI 与登录后返回的前端域名分别配置。实际切换见[迁移计划](../plan/web-backend-migration/README.md)。
+
 ## 任务定位
+
+Pocket ID 独立运行在 `service`，公网地址 `https://pocket.xcherry.top`。在 `/root/pocketid` 使用 `docker compose ps`、`docker compose exec -T pocket-id /app/pocket-id healthcheck` 检查；Nginx `pocket-id.conf` 转至回环 14110，独立 Certbot 证书由 `45-pocket-id` 钩子重载。`pocket-id-backup.timer` 每日 04:17 UTC 运行 `backup.sh`，`/root/pocketid-backups` 滚动保留 6 份。恢复须先停写，保全当前目录；备份包根部的数据库与 uploads 放回 `data/`，核对属主及 WAL，配套 `.env` 和 Compose 文件放项目根。切换状态见[迁移记录](../plan/web-backend-migration/cutover.md#pocket-id)。
 
 | 修改意图 | 代码入口与关键符号 | 验证入口 |
 | --- | --- | --- |
@@ -39,7 +43,7 @@ Express 路由通过[认证中间件](../../workspace/backend/middleware/auth.js
 | `PUT /api/admin/pocket-id` | `tServe`（仅 `chery`） | 在线保存 Pocket ID 配置到 SQLite `system_settings` 并立即热更新生效 |
 | `POST /api/refreshToken` | `Authorization: Bearer <refreshToken>` | 校验并轮换 SQLite 中的 Refresh Token，返回新 `{ accessToken, refreshToken, user }`；失效或已吊销时返回 HTTP 401 |
 | `GET /api/userinfo` | `tServe` | 校验 `accessToken`（过期时由 `chery-fetch` 自动触发 `/api/refreshToken` 无感刷新），返回当前登录用户 `user`（含 `isAdmin`） |
-| `POST /api/logout` | `serve` / `tServe` | 吊销当前 Refresh Token（或当前用户关联 Token），前端同步调用 `clearToken()` 与 `userStore.clearUserInfo()` |
+| `POST /api/logout` | `serve` / `tServe` | 吊销当前 Refresh Token（或当前用户关联 Token），前端同步调用 `clearToken()` 与 `userStore.clearUserInfo()`；关联设备的授权撤销范围见[继电器控制](../iot/README.md#接口与状态) |
 
 ### 前端会话与个人服务准入
 
@@ -66,3 +70,5 @@ Express 路由通过[认证中间件](../../workspace/backend/middleware/auth.js
 - `refresh_tokens`：`jti`（主键）、`user_id`、`expires_at`、`revoked_at`、`replaced_by_jti`、`created_at`。
 - `oidc_transactions`：`state`（主键）、`nonce`、`code_verifier`、`return_to`、`expires_at`、`created_at`。
 - `oidc_exchange_codes`：`code`（主键）、`user_id`、`return_to`、`expires_at`、`consumed_at`、`created_at`。
+
+设备解绑二次验证见 [IoT 接口](../iot/README.md#接口与状态)。Pocket ID 使用独立 state、PKCE、nonce 与新鲜 auth_time，回调仅签发绑定当前会话和设备的一次性验证凭证，不签发登录会话。

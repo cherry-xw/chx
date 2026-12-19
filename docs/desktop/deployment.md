@@ -14,7 +14,7 @@
 
 取得发布授权后，仓库根执行现有`npm run deploy:backend`、`npm run deploy:frontend`；它们各自递增patch版本、构建并rsync上传，后端还会轮询站点`/api/version`。脚本入口见[Monorepo指南](../guides/monorepo.md#后端构建推送与服务端自动重启)。只检查状态时不要重跑deploy。
 
-deploy不安装依赖、不首次配置systemd/nginx，也不重启独立桌面进程；站点PM2的watch不包含`desktop/`，其版本校验通过不代表桌面已重载。依赖图变化时在服务器按本节生产锁安装并验证SQLite绑定；获准更新桌面后须显式`systemctl restart chery-desktop.service`，再检查鉴权、WSS和服务状态。重启会断开现有桌面资源，不以滚动多副本接管代替。
+deploy不安装依赖、不首次配置systemd/nginx，也不重启独立桌面进程；生产主站由 systemd 独立重启，其版本校验通过不代表桌面已重载。依赖图变化时在服务器按本节生产锁安装并验证SQLite绑定；获准更新桌面后须显式`systemctl restart chery-desktop.service`，再检查鉴权、WSS和服务状态。重启会断开现有桌面资源，不以滚动多副本接管代替。
 
 ### 1.2 当前生产运维入口
 
@@ -23,11 +23,11 @@ deploy不安装依赖、不首次配置systemd/nginx，也不重启独立桌面�
 | 对象 | 入口与边界 |
 | --- | --- |
 | 浏览器 | `https://www.xcherry.top/#/desktop`；前端静态目录`/var/www/html/` |
-| 站点 | `/var/www/chery-backend/`，root的PM2进程`chery`；`.env`为root0600，用户库在`data/chery.db`，数据目录root0700 |
+| 站点 | `ssh service` 的 `/var/www/chery-backend/`，`chery-backend.service` 以 `chery-backend` 运行，仅 `127.0.0.1:4000`；`/etc/chery/site.env` 为 root 0600，用户库在 `data/chery.db`，数据目录 chery-backend 0700。日志 `journalctl -u chery-backend` |
 | 桌面 | `/etc/systemd/system/chery-desktop.service`，用户/组`chery-desktop`，单进程监听`127.0.0.1:4010`；`systemctl status chery-desktop.service`及`journalctl -u chery-desktop.service`查看状态/日志 |
 | 桌面环境与状态 | systemd从root0600的`/etc/chery/desktop.env`注入环境，无需读取站点`.env`；`/var/lib/chery-desktop/`为运行账号0700，SQLite为`desktop.db` |
 | Node入口 | 桌面使用`/usr/local/lib/chery-node22/bin/node`，由服务器既有同版本二进制安装到低权限用户可执行的位置，不依赖`/root/.nvm/`可读性 |
-| 网关 | `/etc/nginx/sites-enabled/chery-mini.conf`；桌面HTTP/WS转发到4010，`/api/internal/`外部固定403；改动须先`nginx -t`，获准后reload |
+| 网关 | `service` 的 `/etc/nginx/sites-available/chery-service` 处理 `https://service.xcherry.top`；`www` 的 `/etc/nginx/sites-enabled/chery-mini.conf` 保留经证书验证的 HTTPS 兼容代理；桌面HTTP/WS转发到4010，`/api/internal/`外部固定403；改动须先`nginx -t`，获准后reload |
 
 管理员模式准入由`SSH_ALLOWED_TARGETS`维护。公开版使用`SSH_TARGET_MODE=public`（含已有LAN/隧道/本机路由）及明确的`SSH_PROTECTED_ENDPOINTS`控制面IP+端口清单，并先安装仅作用桌面运行身份的出站规则；不能使用`SSH_ALLOWED_TARGETS=*`代替。升级旧配置时删除非空`SSH_DENIED_TARGETS`，仅把实际内部认证/桌面端点迁入新清单，不迁移整台DNS/站点主机封禁。需要单独运行生产配置预检时，管理员显式传入`DESKTOP_ENV_FILE=/etc/chery/desktop.env`；不要把带秘密的环境正文复制到命令、文档或日志。具体安装与线上结果在本轮验证记录维护，不重复初始化或备份。
 

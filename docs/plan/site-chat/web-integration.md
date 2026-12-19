@@ -88,7 +88,7 @@ Vue `http://localhost:5173` 的 `/api` 代理指向同机 Express `127.0.0.1:400
 
 - 2026-11-30 发布 Express `1.0.14`、Vue `1.0.58`；干净候选通过后端 142 项、前端 470 项。公网首页及 Chat 构建产物逐字节核对通过，`/api/version` 返回 `1.0.14`，匿名 Chat 返回 401，公网专用上游路径返回 404。生产 PM2 为单个 `chery` fork。
 - 公网部署机使用正式 Express 的 Chat 客户端和配置经隧道 TLS 请求真实 MiniMax 低档，首段 1.65 秒、完成 4.75 秒、47 个正文帧；未使用生产用户身份。正式浏览器会话的 SSE、取消与恢复仍属人工验收。
-- 私网 TLS 代理为 cheryNyxus 宿主的用户服务 `chery-site-chat-proxy.service`，运行文件在 `~/.config/chery-site-chat/`，监听 `10.2.3.6:18445`，仅接受部署机 `10.2.3.7`。公网部署机证书与服务凭据位于 `/root/.config/chery-site-chat/`；部署机 PM2 已保存 `NODE_EXTRA_CA_CERTS`。证书有效至 2027-11-30，轮换需同步两端并重启相应进程。
+- 私网 TLS 代理为 cheryNyxus 宿主的用户服务 `chery-site-chat-proxy.service`，运行文件在 `~/.config/chery-site-chat/`，监听 `10.2.3.6:18445`，接受新机 `10.2.3.14` 与回退期旧机 `10.2.3.7`。新机信任证书与凭据由 `/etc/chery/chat/` 提供，`chery-backend.service` 使用 `/etc/chery/site.env` 中的 `NODE_EXTRA_CA_CERTS`。证书有效至 2027-11-30，轮换需同步两端并重启相应进程。
 - 公网回退材料位于部署机 `/var/www/.site-chat-20261130/`。可先原子切回 `frontend-before/index.html`（旧哈希资源仍保留），再停 `chery`、还原该次变动的 Express 代码和配置并重启，保留 SQLite、站点账号与 Chat 历史。
 - 2026-11-30 发布 UI 修订 Vue `1.0.59`，Express 仍为 `1.0.14`。正式首页、入口和 Chat 资源逐字节核对通过；公网 Chromium 检查访客限制与替身管理员入口，真实管理员人工验收待记录。修订的前端回退材料位于 `/var/www/.site-chat-layout-1.0.59/frontend-before/`，旧哈希资源保留。
 - 2026-11-30 发布 Vue `1.0.60`、Express `1.0.15`。前端 473 项、Node 22 后端 143 项测试通过，前端类型检查及 Chat 定向 ESLint 通过；全站 ESLint 仍有 8 项既有桌面错误。按上次干净基线隔离构建，候选 Chat 定向验证前端 7 项、后端 10 项均通过。公网首页、入口及 Chat 资源与产物逐字节一致；`/api/version` 返回 `1.0.15`，匿名 Chat 返回 401。公网 Chromium 用替身管理员验证复制、撤回后生成兄弟／根分支、分叉父节点不可点击、1440×900 窗口一屏及 390px 窄屏抽屉；真实管理员和软键盘待实机验收。回退备份位于 `/var/www/.site-chat-branch-1.0.60/`：先原子切回 `frontend-before/index.html`，再恢复 `backend-before/` 内的三个文件并重启单个 `chery`，保留 SQLite 与旧哈希资源。

@@ -97,24 +97,15 @@ npm run dispose    # 在服务器端通过本地 pm2 启动并开启代码监听
 
 ### 后端构建、推送与服务端自动重启
 
-后端构建与推送由 [`workspace/backend/scripts/build.js`](../../workspace/backend/scripts/build.js)、[`workspace/backend/scripts/deploy.js`](../../workspace/backend/scripts/deploy.js) 与 [`workspace/backend/ecosystem.config.js`](../../workspace/backend/ecosystem.config.js) 配合完成：
+后端构建与推送由 [`workspace/backend/scripts/build.js`](../../workspace/backend/scripts/build.js)、[`workspace/backend/scripts/deploy.js`](../../workspace/backend/scripts/deploy.js) 配合完成：
 
 1. **本地构建与推送（`pnpm deploy:backend`）**：
-   - 读取 `workspace/backend/.env` 中的 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_REMOTE_DIR`（默认约定为 `/var/www/chery-backend/`），并校验目标为公网地址。
+   - 读取 `workspace/backend/.env` 中的 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_REMOTE_DIR`（默认约定为 `/var/www/chery-backend/`），并校验目标为公网地址。可用 `DEPLOY_IDENTITY_FILE` 指定本机 SSH 私钥绝对路径（不含空格），此时仅使用指定身份并要求主机已受信任。分机目标及上线关口见[迁移计划](../plan/web-backend-migration/README.md)。
    - 自动递增 `workspace/backend/package.json` 的末位修订号（patch：`X.Y.Z` → `X.Y.(Z+1)`；前端 `pnpm deploy:frontend` 同理在构建前自动递增 `workspace/frontend/package.json` 的末位修订号并注入 `__APP_VERSION__`）。
    - 调用`build.js`将运行时代码（含认证中间件和独立`desktop/`）、环境模板、生产版`package.json`、从根锁导出的生产`pnpm-lock.yaml`及桌面许可通知输出到`workspace/backend/dist/`；具体复制边界见`RUNTIME_DIRS`/`RUNTIME_FILES`，manifest由`buildProductionPackageJson`生成（含`pm2`，不含`nodemon`）。运行基线及两进程配置见[桌面部署指南](../desktop/deployment.md)。
    - 通过 `rsync -az --delete` 将 `dist/` 同步至 `/var/www/chery-backend/`，同时通过 `--exclude` 保护服务端的 `.env`、`data/`、`*.db*` 与 `node_modules/`。
-    - 推送完成后自动发起请求轮询核验 `https://${host}/api/version`（默认最多尝试 6 次，等待服务端 PM2 重载完毕），确认线上版本号与本地递增后的 `package.json` `version` 一致后完成部署闭环。
-2. **服务端首次启动与监听自启**：
-   ```bash
-   cd /var/www/chery-backend/
-    pnpm install --prod --frozen-lockfile
-   cp -n .env.example .env
-   npm run dispose        # 等价于 pm2 startOrRestart ecosystem.config.js
-   ```
-   - `ecosystem.config.js` 默认开启 `watch`（监听 `bin`、`db`、`middleware`、`routes`、`utils`、`app.js`、`config.js`、`package.json`，`watch_delay: 2000`），并忽略 `data/`、`*.db*`、`node_modules/`、`.env`。
-    - 服务端首次启动后（`watching: enabled`），后续本地执行 `pnpm deploy:backend` 推送更新，服务端 PM2 会在同步完成后自动重启为最新服务；日常可使用 `npx pm2 status`、`npx pm2 logs chery` 查看状态与日志。
-     - 此自动重载只针对站点进程，不包含独立桌面服务；桌面首次配置、依赖安装及后续显式重启遵守[实际发布与后续更新](../desktop/deployment.md#11-实际发布与后续更新)。不要因为`/api/version`校验通过就认为桌面已重载。
+   - 生产 `DEPLOY_HOST=service.xcherry.top`、`DEPLOY_PORT=22`、`DEPLOY_SYSTEMD=true`。推送成功后通过同一 SSH 身份重启并检查 `chery-backend.service`，随后轮询 `https://${host}/api/version`。其他环境未启用开关时仍由各自进程管理器重载。前端发布目标仍为 www。
+2. **服务端运维**：`service` 以 systemd 运行，环境、日志、网关和独立桌面重启见[实际发布与后续更新](../desktop/deployment.md#11-实际发布与后续更新)。依赖变化时先按生产锁在目标平台准备依赖；脚本不安装依赖。主站重启会断开 MQTT，需核验设备重连。
 
 ## 5. 各分支开发流程
 
