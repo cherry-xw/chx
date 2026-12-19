@@ -45,6 +45,10 @@ Express 路由通过[认证中间件](../../workspace/backend/middleware/auth.js
 | `GET /api/userinfo` | `tServe` | 校验 `accessToken`（过期时由 `chery-fetch` 自动触发 `/api/refreshToken` 无感刷新），返回当前登录用户 `user`（含 `isAdmin`） |
 | `POST /api/logout` | `serve` / `tServe` | 吊销当前 Refresh Token（或当前用户关联 Token），前端同步调用 `clearToken()` 与 `userStore.clearUserInfo()`；关联设备的授权撤销范围见[继电器控制](../iot/README.md#接口与状态) |
 
+### 移动端表单与管理后台
+
+[登录页](../../workspace/frontend/src/pages/login/index.vue)通过表单提交统一处理键盘与按钮操作；登录、注册和 Pocket ID 激活在请求期间防止重复提交，失败后保留输入供修正。[管理后台](../../workspace/frontend/src/pages/main/admin/index.vue)按容器宽度将同一份邀请码表重排为带字段名的卡片，保留状态、使用者、时间和操作权限。邀请码列表与 Pocket ID 配置分别显示加载与失败状态；配置读取失败需重新获取成功后才能保存。
+
 ### 前端会话与个人服务准入
 
 `useUserInfoStore.isLoggedIn` 作为界面统一登录状态：恢复用户资料时必须同时存在双 Token；登录和刷新成功同步用户资料，清除 Token 时同步清除当前 Pinia 用户状态，其他标签页的用户资料或 Token 存储变化也会重新核对。存储可读时，已删除的 Token 不从内存回填；退出或切换账号后的迟到刷新响应不能恢复旧会话。

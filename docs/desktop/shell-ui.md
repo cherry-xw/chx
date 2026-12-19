@@ -88,6 +88,7 @@ SSH应用页签关闭分为准备与完成：先等待未完成连接取消及�
 - 浏览器交付范围为当前稳定版Chrome/Edge/Firefox/Safari及对应移动浏览器，以HTTPS安全上下文、WebSocket、Pointer Events、ResizeObserver、TextEncoder/Decoder、Web Crypto、Web Locks为最低能力检查；D00记录实际测试版本。不支持必要能力时连接前显示具体原因，不进入假可用桌面。
 - 自由窗口依据画布容器宽度与各APP最小内容尺寸决定可用性；初始断点以768 CSS px为布局起点，在V-UI验证后可调整，不作为硬件性能事实。
 - 窄屏每次一个前台应用最大化，底部任务列表仍可见；保存/返回有可见按钮。改变布局只改变呈现，不卸载业务实例。桌面模式原rect单独保留。
+- 画布宽度不超过 768px 时采用单窗口；键盘弹出时仅跟随未缩放可视视口。终端触控辅助键复用当前会话输入守卫，文件选中后可直接打开或进入操作菜单，多文件选择沿用[待上传队列](files-tasks.md#4-上传m-07--r-transfer)。
 - 设置分类、文件目录/详情在窄屏分级进入并有返回；不整体scale页面，不要求拖到屏幕外找窗口。
 - Tab遵循当前窗口内容顺序；窗口菜单提供键盘最大化、还原、左右并排、移动/缩放。移动模式方向键每次10px，Shift+方向键1px，Enter提交，Escape撤销本次几何变更。
 - 不劫持OS的Alt+Tab、Ctrl+W。编辑器聚焦时Ctrl/⌘S保存、Ctrl/⌘F查找；Terminal聚焦时Ctrl+C/Tab/Escape属于shell。快捷键忽略composition和已处理事件。
