@@ -10,7 +10,8 @@ import {
   Picture,
   Platform,
   Reading,
-  Setting
+  Setting,
+  Switch
 } from '@element-plus/icons-vue'
 
 export const navIcons: Readonly<Record<string, Component>> = {
@@ -24,5 +25,6 @@ export const navIcons: Readonly<Record<string, Component>> = {
   Picture,
   Platform,
   Reading,
-  Setting
+  Setting,
+  Switch
 }

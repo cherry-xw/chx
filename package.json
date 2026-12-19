@@ -1,6 +1,6 @@
 {
   "name": "chery-web",
-  "version": "1.0.90",
+  "version": "1.0.94",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "build-only": "vite build",
     "build:desktop": "node scripts/build-desktop.mjs",
     "type-check": "vue-tsc --build --force",
-    "test:entrance": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/entrance.test.mjs tests/chat-conversation.test.mjs tests/mqtt.test.mjs 'tests/desktop/*.test.mjs'",
+    "test:entrance": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/entrance.test.mjs tests/chat-conversation.test.mjs tests/transfer.test.mjs tests/mqtt.test.mjs 'tests/desktop/*.test.mjs'",
     "lint": "eslint . --fix",
     "format": "prettier --write src/",
     "deploy": "node scripts/deploy.mjs"

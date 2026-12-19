@@ -44,6 +44,13 @@ const navOrigin: noKeyNav[] = [
     focus: false
   },
   {
+    label: '设备互传',
+    name: 'transfer',
+    icon: 'Switch',
+    loginRequired: true,
+    focus: false
+  },
+  {
     label: 'SSH 桌面',
     name: 'desktop',
     icon: 'Connection',
