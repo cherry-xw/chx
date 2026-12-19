@@ -1,4 +1,5 @@
 import serve, { tServe } from '@/api'
+import { cloudOrigin, cloudSocketHost } from '@/api/cloudOrigin'
 import type { ControlHandlers, DesktopTransport, DownloadStart, TransportRequest, TransportResponse } from './types'
 
 export class CloudDesktopTransport implements DesktopTransport {
@@ -27,7 +28,7 @@ export class CloudDesktopTransport implements DesktopTransport {
   }
   openControl(input: { desktopId: string; ticket: string; wsPath?: string }, handlers: ControlHandlers) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${protocol}//${window.location.host}${input.wsPath || '/api/desktop/ws'}`)
+    const socket = new WebSocket(`${protocol}//${cloudSocketHost(window.location.host)}${input.wsPath || '/api/desktop/ws'}`)
     socket.addEventListener('open', () => socket.send(JSON.stringify({ v: 1, type: 'authenticate', ticket: input.ticket })))
     socket.addEventListener('message', (event) => {
       if (typeof event.data !== 'string') return
@@ -54,7 +55,7 @@ export class CloudDesktopTransport implements DesktopTransport {
       document.body.appendChild(iframe)
     }
     const form = document.createElement('form')
-    form.method = 'POST'; form.action = `/api/desktop/downloads/${encodeURIComponent(input.operationId)}/content`
+    form.method = 'POST'; form.action = `${cloudOrigin}/api/desktop/downloads/${encodeURIComponent(input.operationId)}/content`
     form.target = iframe.name; form.style.display = 'none'
     const ticket = document.createElement('input')
     ticket.type = 'hidden'; ticket.name = 'ticket'; ticket.value = input.ticket

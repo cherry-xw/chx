@@ -1,5 +1,6 @@
 import type { ChatContextEstimate, ChatStep, ChatTurn, ChatTurnState } from '@/features/chat/conversation'
 import { tServe } from './index'
+import { cloudOrigin } from '@/api/cloudOrigin'
 import type { ApiResponse } from './auth'
 import { clearToken, getAccessToken, getAuthSessionId, refreshSessionToken } from './middleware/token'
 import { useUserInfoStore } from '@/stores/counter'
@@ -177,7 +178,8 @@ async function authenticatedChatFetch(
     if (!stillCurrent()) throw new ChatApiError(401, undefined, '登录会话已切换')
     const requestHeaders = new Headers(headers)
     requestHeaders.set('Authorization', getAccessToken())
-    return transport ? transport(path, requestHeaders) : fetch(path, { ...options, headers: requestHeaders, signal, cache: 'no-store' })
+    const url = cloudOrigin + path
+    return transport ? transport(url, requestHeaders) : fetch(url, { ...options, headers: requestHeaders, signal, cache: 'no-store' })
   }
   let response = await connect()
   if (response.status === 401) {

@@ -1,9 +1,10 @@
 import { Middleware, ServeCreator, mergeDuplicateRequests, processCache, core } from 'chery-fetch'
 import tokenRefreshMiddleware from './middleware/token'
+import { cloudOrigin } from '@/api/cloudOrigin'
 
 const middleware = new Middleware<API.Context<any>>([processCache, mergeDuplicateRequests, core])
 
-const prefixURL = '/api' // process.env.NODE_ENV === "development" ? "" : process.env.VUE_APP_SERVER_CONFIG;
+const prefixURL = `${cloudOrigin}/api`
 
 const serve = ServeCreator<{
   data: any

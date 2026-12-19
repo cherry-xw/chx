@@ -7,8 +7,9 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/option/style/css'
 import 'element-plus/es/components/select/style/css'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { nanoid } from 'nanoid'
 import { Connection, Refresh, ArrowDown, Lock, Cpu } from '@element-plus/icons-vue'
-import { requestDeviceList, type DeviceListResponse } from '@/api/devices'
+import { requestDeviceList } from '@/api/devices'
 import { decode, encode } from '@/utils/common'
 import type { ConnectionConfig, ConnectionState } from './useMqttSession'
 
@@ -20,20 +21,23 @@ interface Device extends ConnectionConfig {
 }
 const props = defineProps<{ state: ConnectionState }>()
 const emit = defineEmits<{ connect: [config: ConnectionConfig]; disconnect: [] }>()
-const devices = ref<Device[]>([])
-const selected = ref('')
+const manual: Device = {
+  clientId: `debug_${nanoid(12)}`,
+  friendName: '手动连接',
+  type: 'manual',
+  intro: '独立调试连接，凭据仅在当前页签使用。',
+  protocol: 'wss://',
+  url: '',
+  username: '',
+  password: ''
+}
+const devices = ref<Device[]>([manual])
+const selected = ref(manual.clientId)
 const loading = ref(false)
 const loadError = ref('')
 const formError = ref('')
 const credentialsOpen = ref(true)
-const form = ref<ConnectionConfig>({
-  protocol: 'wss://',
-  url: '',
-  clientId: '',
-  username: '',
-  password: '',
-  friendName: ''
-})
+const form = ref<ConnectionConfig>({ ...manual })
 const locked = computed(() => ['connecting', 'connected', 'reconnecting'].includes(props.state))
 const selectedDevice = computed(() =>
   devices.value.find((item) => item.clientId === selected.value)
@@ -48,19 +52,10 @@ async function loadDevices() {
   if (loading.value || locked.value) return
   loading.value = true
   loadError.value = ''
-  const request = requestDeviceList()
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const response = await Promise.race([
-      request.sync,
-      new Promise<DeviceListResponse>((_, reject) => {
-        cancelDeviceRequest = () => {
-          request.abort()
-          reject(new Error('设备列表请求已取消'))
-        }
-        timer = setTimeout(cancelDeviceRequest, 10000)
-      })
-    ])
+    const request = requestDeviceList()
+    cancelDeviceRequest = request.abort
+    const response = await request.sync
     if (!Array.isArray(response?.data)) throw new Error('未获取到设备列表')
     let saved: Record<string, Partial<ConnectionConfig>> = {}
     try {
@@ -69,9 +64,9 @@ async function loadDevices() {
     } catch {
       /* Device discovery remains usable without local storage. */
     }
-    devices.value = response.data
+    const savedDevices = response.data
       .map((item) => {
-        const cached = saved[item._id] || {}
+        const cached = item.type === 'device' ? {} : saved[item._id] || {}
         let password = ''
         try {
           if (typeof cached.password === 'string') password = decode(cached.password)
@@ -90,11 +85,12 @@ async function loadDevices() {
         }
       })
       .sort((a, b) => a.type.localeCompare(b.type))
-    if (!devices.value.some((item) => item.clientId === selected.value)) selected.value = ''
+    devices.value = [manual, ...savedDevices]
+    if (!devices.value.some((item) => item.clientId === selected.value))
+      selected.value = manual.clientId
   } catch {
-    loadError.value = '设备列表加载失败，请确认登录状态后重试。'
+    loadError.value = '列表不可用，仍可手动连接。'
   } finally {
-    clearTimeout(timer)
     cancelDeviceRequest = undefined
     loading.value = false
   }
@@ -111,20 +107,23 @@ watch(
     if (value !== 'connected' || previous === 'connected') return
     const device = selectedDevice.value
     if (device) Object.assign(device, form.value)
+    if (selected.value === manual.clientId) return
     try {
       localStorage.setItem(
         'mqttDeviceList',
         JSON.stringify(
           Object.fromEntries(
-            devices.value.map((item) => [
-              item.clientId,
-              {
-                protocol: item.protocol,
-                url: item.url,
-                friendName: item.friendName,
-                password: encode(item.password)
-              }
-            ])
+            devices.value
+              .filter((item) => item.type !== 'manual' && item.type !== 'device')
+              .map((item) => [
+                item.clientId,
+                {
+                  protocol: item.protocol,
+                  url: item.url,
+                  friendName: item.friendName,
+                  password: encode(item.password)
+                }
+              ])
           )
         )
       )
@@ -136,8 +135,9 @@ watch(
 function submit() {
   formError.value = ''
   if (!selected.value) formError.value = '请先选择一个客户端设备'
-  else if (!form.value.url.trim() || !form.value.password)
+  else if (!form.value.url.trim() || (!form.value.password && selected.value !== manual.clientId))
     formError.value = '请填写服务地址和访问密码'
+  else if (form.value.password && !form.value.username) formError.value = '使用密码时请填写用户名'
   else {
     try {
       const address = new URL(`${form.value.protocol}${form.value.url.trim()}`)
@@ -309,9 +309,9 @@ onUnmounted(() => {
             <label for="mqtt-user">用户名</label
             ><el-input
               id="mqtt-user"
-              :model-value="form.username"
-              placeholder="由设备自动填入"
-              readonly
+              v-model="form.username"
+              placeholder="可选，按服务端要求填写"
+              :readonly="locked || selected !== manual.clientId"
               autocomplete="username"
             />
           </div>
@@ -337,7 +337,7 @@ onUnmounted(() => {
         type="primary"
         native-type="submit"
         :icon="Connection"
-        :disabled="loading || !usableCount"
+        :disabled="!usableCount"
         >建立连接 <span class="button-arrow">↗</span></el-button
       >
       <el-button

@@ -4,7 +4,7 @@ import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/icon/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/switch/style/css'
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import {
   Search,
   Delete,
@@ -20,6 +20,7 @@ const props = defineProps<{
   hasSubscriptions: boolean
 }>()
 const emit = defineEmits<{ clear: [] }>()
+const titleId = useId()
 const filter = ref('')
 const paused = ref(false)
 const frozen = shallowRef<ReceivedMessage[]>([])
@@ -98,7 +99,7 @@ function clear() {
   <section
     class="mqtt-panel monitor-panel"
     :class="{ 'has-selection': !!selected }"
-    aria-labelledby="monitor-title"
+    :aria-labelledby="titleId"
   >
     <header class="panel-heading">
       <div class="heading-with-icon">
@@ -107,7 +108,7 @@ function clear() {
         ></span>
         <div>
           <span class="eyebrow">LIVE MESSAGES</span>
-          <h2 id="monitor-title">消息监视器</h2>
+          <h2 :id="titleId">消息监视器</h2>
         </div>
       </div>
       <span class="monitor-live" :class="{ receiving: connected && hasSubscriptions && !paused }"

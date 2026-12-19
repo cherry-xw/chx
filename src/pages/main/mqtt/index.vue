@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { ElIcon } from 'element-plus'
 import 'element-plus/es/components/icon/style/css'
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Connection, Share, Download, Timer } from '@element-plus/icons-vue'
 import Connect from './connect.vue'
 import Subscribe from './subscribe.vue'
 import MessageMonitor from './MessageMonitor.vue'
 import { useMqttSession } from './useMqttSession'
+import { useUserInfoStore } from '@/stores/counter'
+import { onTokenCleared, onTokenSessionChanged } from '@/api/middleware/token'
+import { encode } from '@/utils/common'
+import DevicePanel from './DevicePanel.vue'
 
 defineOptions({ name: 'MQTTView' })
 const {
@@ -27,6 +31,32 @@ const {
   unsubscribe,
   clearMessages
 } = useMqttSession()
+const account = useUserInfoStore()
+const views = { control: '设备控制', manage: '设备管理', debug: 'MQTT 调试' }
+const view = ref<keyof typeof views>('control')
+const debugOpened = ref(false)
+const sessionKey = ref(0)
+function selectView(key: keyof typeof views) {
+  view.value = key
+  if (key === 'debug') debugOpened.value = true
+}
+function resetSession() {
+  sessionKey.value++
+  debugOpened.value = false
+  view.value = 'control'
+  disconnect()
+  clearMessages()
+  subscriptions.value = []
+  activeConfig.value = undefined
+  error.value = ''
+}
+const offCleared = onTokenCleared(resetSession)
+const offChanged = onTokenSessionChanged(resetSession)
+watch(() => account.userInfo?.id, resetSession, { flush: 'sync' })
+onUnmounted(() => {
+  offCleared()
+  offChanged()
+})
 const labels = {
   idle: '未连接',
   connecting: '正在连接',
@@ -101,112 +131,155 @@ function wiggle(event: PointerEvent, leaving = false) {
     @keydown.capture="keyboardInteraction = true"
     @pointerdown.capture="keyboardInteraction = false"
   >
-    <header class="workspace-header mqtt-enter">
-      <div>
-        <div class="workspace-kicker">
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>IOT WORKSPACE<span
-            class="version-label"
-            >MQTT 3.1.1</span
-          >
-        </div>
-        <h1>设备连接，<span>实时可见。</span></h1>
-        <p>连接你的设备，订阅数据，让每一条消息有迹可循。</p>
-      </div>
-      <div class="connection-status" :class="state" role="status">
-        <span class="status-orbit"><i></i></span>
+    <nav v-if="account.isLoggedIn" class="workspace-views" aria-label="MQTT 工作台">
+      <button
+        v-for="(label, key) in views"
+        :key="key"
+        type="button"
+        :aria-pressed="view === key"
+        @click="selectView(key)"
+      >
+        {{ label }}
+      </button>
+    </nav>
+    <section v-if="!account.isLoggedIn" class="mqtt-panel panel-heading">
+      <h2>登录后管理和控制设备</h2>
+      <RouterLink :to="{ path: '/login', query: { from: encode('/main/mqtt') } }">登录</RouterLink>
+    </section>
+    <DevicePanel v-else :key="sessionKey" :view="view" />
+    <div v-if="account.isLoggedIn && debugOpened" v-show="view === 'debug'">
+      <header class="workspace-header mqtt-enter">
         <div>
-          <Transition name="mqtt-status" mode="out-in"
-            ><strong :key="state">{{ labels[state] }}</strong></Transition
-          ><span>{{
-            connected
-              ? activeConfig?.friendName
-              : busy
-                ? '正在与服务端建立会话'
-                : '选择设备，开启调试'
+          <div class="workspace-kicker">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>IOT
+            WORKSPACE<span class="version-label">MQTT 3.1.1</span>
+          </div>
+          <h1>外部 MQTT 调试</h1>
+          <p>连接独立的 WebSocket Broker，订阅主题并检查报文。请使用外部服务的凭据。</p>
+        </div>
+        <div class="connection-status" :class="state" role="status">
+          <span class="status-orbit"><i></i></span>
+          <div>
+            <Transition name="mqtt-status" mode="out-in"
+              ><strong :key="state">{{ labels[state] }}</strong></Transition
+            ><span>{{
+              connected
+                ? activeConfig?.friendName
+                : busy
+                  ? '正在与服务端建立会话'
+                  : '选择设备，开启调试'
+            }}</span>
+          </div>
+          <span class="status-protocol">{{
+            activeConfig?.protocol === 'ws://' ? 'WS' : 'WSS'
           }}</span>
         </div>
-        <span class="status-protocol">{{ activeConfig?.protocol === 'ws://' ? 'WS' : 'WSS' }}</span>
-      </div>
-    </header>
-    <div class="workspace-metrics mqtt-enter">
-      <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
-        <span class="metric-icon"
-          ><el-icon><Connection /></el-icon
-        ></span>
-        <div>
-          <span class="metric-label">连接状态</span
-          ><strong :class="{ 'text-online': connected }">{{ labels[state] }}</strong>
+      </header>
+      <div class="workspace-metrics mqtt-enter">
+        <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
+          <span class="metric-icon"
+            ><el-icon><Connection /></el-icon
+          ></span>
+          <div>
+            <span class="metric-label">连接状态</span
+            ><strong :class="{ 'text-online': connected }">{{ labels[state] }}</strong>
+          </div>
+          <span class="metric-index">01</span>
         </div>
-        <span class="metric-index">01</span>
-      </div>
-      <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
-        <span class="metric-icon"
-          ><el-icon><Share /></el-icon
-        ></span>
-        <div>
-          <span class="metric-label">活跃订阅</span
-          ><strong>{{ String(activeCount).padStart(2, '0') }}<small>个主题</small></strong>
+        <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
+          <span class="metric-icon"
+            ><el-icon><Share /></el-icon
+          ></span>
+          <div>
+            <span class="metric-label">活跃订阅</span
+            ><strong>{{ String(activeCount).padStart(2, '0') }}<small>个主题</small></strong>
+          </div>
+          <span class="metric-index">02</span>
         </div>
-        <span class="metric-index">02</span>
-      </div>
-      <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
-        <span class="metric-icon"
-          ><el-icon><Download /></el-icon
-        ></span>
-        <div>
-          <span class="metric-label">接收消息</span
-          ><strong
-            >{{ received.toLocaleString() }}<small>{{ traffic }}</small></strong
-          >
+        <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
+          <span class="metric-icon"
+            ><el-icon><Download /></el-icon
+          ></span>
+          <div>
+            <span class="metric-label">接收消息</span
+            ><strong
+              >{{ received.toLocaleString() }}<small>{{ traffic }}</small></strong
+            >
+          </div>
+          <span class="metric-index">03</span>
         </div>
-        <span class="metric-index">03</span>
-      </div>
-      <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
-        <span class="metric-icon"
-          ><el-icon><Timer /></el-icon
-        ></span>
-        <div>
-          <span class="metric-label">在线时长</span
-          ><strong class="duration-value">{{ duration }}</strong>
+        <div class="metric" @pointerenter="wiggle($event)" @pointerleave="wiggle($event, true)">
+          <span class="metric-icon"
+            ><el-icon><Timer /></el-icon
+          ></span>
+          <div>
+            <span class="metric-label">在线时长</span
+            ><strong class="duration-value">{{ duration }}</strong>
+          </div>
+          <span class="metric-index">04</span>
         </div>
-        <span class="metric-index">04</span>
       </div>
+      <Transition name="mqtt-feedback"
+        ><div v-if="error" class="session-error" role="alert">
+          <span><strong>操作提示</strong>{{ error }}</span
+          ><button type="button" class="text-action" aria-label="关闭错误提示" @click="error = ''">
+            关闭
+          </button>
+        </div></Transition
+      >
+      <div class="workspace-grid">
+        <div class="connection-column mqtt-enter">
+          <Connect :state="state" @connect="connect" @disconnect="disconnect" />
+        </div>
+        <div class="data-column mqtt-enter">
+          <Subscribe
+            :connected="connected"
+            :subscriptions="subscriptions"
+            :pending="pendingTopics"
+            :subscribe="subscribe"
+            @unsubscribe="unsubscribe"
+          /><MessageMonitor
+            :key="`${activeConfig?.protocol}/${activeConfig?.url}/${activeConfig?.clientId}`"
+            :messages="messages"
+            :connected="connected"
+            :has-subscriptions="activeCount > 0"
+            @clear="clearMessages"
+          />
+        </div>
+      </div>
+      <footer class="workspace-footer">
+        <span
+          ><i class="mini-dot" :class="{ online: connected }"></i
+          >{{ connected ? '会话进行中 · 切换标签页会保持连接' : '准备就绪，等待建立连接' }}</span
+        ><span>WEBSOCKET / MQTT</span>
+      </footer>
     </div>
-    <Transition name="mqtt-feedback"
-      ><div v-if="error" class="session-error" role="alert">
-        <span><strong>操作提示</strong>{{ error }}</span
-        ><button type="button" class="text-action" aria-label="关闭错误提示" @click="error = ''">
-          关闭
-        </button>
-      </div></Transition
-    >
-    <div class="workspace-grid">
-      <div class="connection-column mqtt-enter">
-        <Connect :state="state" @connect="connect" @disconnect="disconnect" />
-      </div>
-      <div class="data-column mqtt-enter">
-        <Subscribe
-          :connected="connected"
-          :subscriptions="subscriptions"
-          :pending="pendingTopics"
-          :subscribe="subscribe"
-          @unsubscribe="unsubscribe"
-        /><MessageMonitor
-          :key="`${activeConfig?.protocol}/${activeConfig?.url}/${activeConfig?.clientId}`"
-          :messages="messages"
-          :connected="connected"
-          :has-subscriptions="activeCount > 0"
-          @clear="clearMessages"
-        />
-      </div>
-    </div>
-    <footer class="workspace-footer">
-      <span
-        ><i class="mini-dot" :class="{ online: connected }"></i
-        >{{ connected ? '会话进行中 · 切换标签页会保持连接' : '准备就绪，等待建立连接' }}</span
-      ><span>WEBSOCKET / MQTT</span>
-    </footer>
   </main>
 </template>
 
 <style src="./workspace.css"></style>
+
+<style scoped>
+.workspace-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+.workspace-views button {
+  color: var(--color-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.workspace-views button:hover,
+.workspace-views button[aria-pressed='true'] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+</style>

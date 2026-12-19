@@ -1,6 +1,7 @@
 import { defaultDesktopTransport, getAccountDesktopTransport } from '@/features/desktop/entry'
 import type { DesktopTransport } from '@/features/desktop/transport/types'
 import { DesktopBridgeError } from '@/api/desktopBridge'
+import { cloudOrigin } from '@/api/cloudOrigin'
 import { desktopRandomId } from '@/features/desktop/randomId'
 
 export interface DesktopApiResponse<T> {
@@ -448,7 +449,7 @@ export function registerGuestSessionUnloadRevoke(isActive: () => boolean): void 
     if (!token) return
     // Best effort: browsers may drop this request on tab close, so the backend
     // still evicts same-source leftovers when issuing replacements.
-    void fetch('/api/desktop/guest-session', {
+    void fetch(`${cloudOrigin}/api/desktop/guest-session`, {
       method: 'DELETE',
       headers: { Authorization: `Guest ${token}` },
       keepalive: true

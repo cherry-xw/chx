@@ -1,4 +1,5 @@
 import serve, { tServe } from './index'
+import { cloudOrigin } from '@/api/cloudOrigin'
 import type { UserInfo } from '@/stores/counter'
 
 export interface ApiResponse<T> {
@@ -120,5 +121,5 @@ export function requestSaveAdminPocketIdSettings(payload: {
 
 export function buildPocketIdLoginUrl(from = '/'): string {
   const safeFrom = from.startsWith('/') ? from : '/'
-  return `/api/auth/pocket-id/login?from=${encodeURIComponent(safeFrom)}`
+  return `${cloudOrigin}/api/auth/pocket-id/login?from=${encodeURIComponent(safeFrom)}`
 }

@@ -6,6 +6,7 @@ import { core, Middleware, ServeCreator } from 'chery-fetch'
 import { ElNotification } from 'element-plus'
 import 'element-plus/es/components/notification/style/css'
 import { router } from '@/router'
+import { cloudOrigin } from '@/api/cloudOrigin'
 import { encode } from '@/utils/common'
 import { useUserInfoStore, type UserInfo } from '@/stores/counter'
 
@@ -158,7 +159,7 @@ const addHeader: API.MiddlewareHandle<API.Context<unknown>> = async function (ct
 const middleware = new Middleware([addHeader, core])
 
 // token 刷新服务（合并并发重复刷新请求）
-const tokenServe = ServeCreator('/api', 'POST', { middleware })
+const tokenServe = ServeCreator(`${cloudOrigin}/api`, 'POST', { middleware })
 
 function showLoginNotification() {
   if (window.isLoginNotificationShow) return

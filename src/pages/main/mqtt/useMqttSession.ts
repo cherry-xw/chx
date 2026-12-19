@@ -12,6 +12,7 @@ export interface ConnectionConfig {
   username: string
   password: string
   friendName: string
+  singleUse?: boolean
 }
 export interface Subscription {
   topic: string
@@ -177,18 +178,18 @@ export function useMqttSession(
       subscriptions.value = []
       clearMessages()
     }
-    activeConfig.value = { ...config }
+    activeConfig.value = { ...config, password: '' }
     state.value = 'connecting'
     const version = epoch
     const isCurrent = () => version === epoch
     try {
       const current = createClient(`${config.protocol}${config.url}`, {
         clientId: `chx_${config.clientId}`,
-        username: config.username,
-        password: config.password,
+        username: config.username || undefined,
+        password: config.password || undefined,
         clean: true,
         connectTimeout: 8000,
-        reconnectPeriod: 2000,
+        reconnectPeriod: config.singleUse ? 0 : 2000,
         protocolVersion: 4,
         resubscribe: false
       })
@@ -215,6 +216,7 @@ export function useMqttSession(
       })
       current.on('close', () => {
         if (!isCurrent()) return
+        if (config.singleUse) return fail('实时连接中断，需重新获取票据')
         controller.abort()
         controller = new AbortController()
         pendingTopics.value = new Set()
