@@ -10,6 +10,7 @@ const { createTokenService } = require('./utils/token');
 const { createOidcService } = require('./utils/oidc');
 const { createAuthRouter } = require('./routes/users');
 const { createSharedChat } = require('./routes/sharedChat');
+const { createIot } = require('./routes/iot');
 const { chatError, createChatUpstream } = require('./utils/chatUpstream');
 
 const DEFAULT_CORS_ORIGINS = [
@@ -42,10 +43,20 @@ function createApp(options = {}) {
   app.locals.tokenService = tokenService;
   app.locals.oidcService = oidcService;
 
-  const allowedOrigins = new Set([
-    ...DEFAULT_CORS_ORIGINS,
-    config.frontendOrigin
-  ]);
+  const production = process.env.NODE_ENV === 'production';
+  if (production && !config.frontendOrigin.startsWith('https://')) {
+    throw new Error('生产环境 FRONTEND_ORIGIN 必须为 HTTPS');
+  }
+  const allowedOrigins = new Set(production ? [config.frontendOrigin] : [...DEFAULT_CORS_ORIGINS, config.frontendOrigin]);
+
+  app.use((req, res, next) => {
+    res.vary('Origin');
+    const origin = req.header('Origin');
+    if (production && origin && !allowedOrigins.has(origin)) {
+      return res.status(403).json({ status: false, msg: '不允许的请求来源', data: null });
+    }
+    next();
+  });
 
   app.all(
     '*',
@@ -88,16 +99,24 @@ function createApp(options = {}) {
 
   const upstream = createChatUpstream({ ...config.siteChat, fetchImpl: options.chatFetchImpl });
   const chat = createSharedChat({ db, upstream, authRepo, tokenService });
+  const iot = createIot({ db, authRepo, tokenService, oidcService, config: config.iot, relayOptions: options.relayOptions });
+  app.get(`${config.prefix}/auth/pocket-id/callback`, iot.reauthCallback);
+  app.locals.iot = iot;
 
   const authRouter = createAuthRouter({
     config,
     authRepo,
     tokenService,
     oidcService,
-    onLogout: chat.closeSession
+    onLogout(sid) {
+      chat.closeSession(sid);
+      iot.closeSession(sid);
+    }
   });
   app.use(config.prefix, authRouter);
   app.use(`${config.prefix}/chat`, chat.router);
+  app.use(`${config.prefix}/iot`, iot.router);
+  app.get(`${config.prefix}/device/list`, iot.legacyList);
 
   app.use((req, res) => {
     res.status(404).json({

@@ -183,7 +183,7 @@ function createOidcService({ pocketIdConfig, getDynamicConfig, fetchImpl = globa
     };
   }
 
-  async function exchangeCodeAndVerify({ code, codeVerifier, expectedNonce }) {
+  async function exchangeCodeAndVerify({ code, codeVerifier, expectedNonce, authenticatedAfter }) {
     const { metadata, cfg } = await discover();
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
@@ -245,6 +245,10 @@ function createOidcService({ pocketIdConfig, getDynamicConfig, fetchImpl = globa
       throw new Error('ID Token nonce 不匹配');
     }
 
+    if (authenticatedAfter !== undefined && (!Number.isInteger(claims.auth_time) ||
+        claims.auth_time < authenticatedAfter || claims.auth_time > Date.now() / 1000 + 30)) {
+      throw new Error('Pocket ID 未确认重新认证时间');
+    }
     if (!claims.sub) {
       throw new Error('ID Token 缺少 sub 声明');
     }

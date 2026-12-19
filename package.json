@@ -1,6 +1,6 @@
 {
   "name": "cheryservice",
-  "version": "1.0.22",
+  "version": "1.0.24",
   "private": true,
   "engines": {
     "node": ">=22.12 <23"
@@ -14,9 +14,10 @@
     "dispose": "pm2 startOrRestart ecosystem.config.js",
     "serve:desktop": "nodemon ./desktop/bin/www.js",
     "start:desktop": "node ./desktop/bin/www.js",
-    "test": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/auth.test.js tests/chat-history.test.js 'tests/desktop/*.test.js'"
+    "test": "node --max-old-space-size=1024 --test-concurrency=2 --test tests/auth.test.js tests/chat-history.test.js tests/iot.test.js 'tests/desktop/*.test.js'"
   },
   "dependencies": {
+    "aedes": "1.3.0",
     "better-sqlite3": "^12.6.2",
     "busboy": "^1.6.0",
     "cookie-parser": "~1.4.4",
@@ -34,6 +35,7 @@
   },
   "devDependencies": {
     "eslint": "^8.2.0",
+    "mqtt": "^5.16.0",
     "nodemon": "^2.0.9"
   }
 }

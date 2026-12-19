@@ -10,6 +10,8 @@ const CHAT_REQUEST_MIGRATION_VERSION = '005_site_chat_request_resolution';
 const CHAT_THINKING_MIGRATION_VERSION = '006_site_chat_thinking';
 const CHAT_METADATA_MIGRATION_VERSION = '007_site_chat_metadata';
 const SHARED_CHAT_MIGRATION_VERSION = '008_shared_chat_links';
+const IOT_MIGRATION_VERSION = '009_iot_relays';
+const BINDING_VERSION = '010_iot_factory_binding';
 
 function initSchema(db) {
   db.exec(`
@@ -266,6 +268,75 @@ function initSchema(db) {
       );
       CREATE INDEX idx_site_chat_links_user ON site_chat_links(user_id);`);
       insertMigrationStmt.run(SHARED_CHAT_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+
+  if (!selectMigrationStmt.get(IOT_MIGRATION_VERSION)) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE auth_sessions ADD COLUMN iot_revoked INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE iot_devices (
+          id TEXT PRIMARY KEY,
+          owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          password_hash BLOB NOT NULL,
+          firmware TEXT,
+          state TEXT,
+          reported_at INTEGER
+        );
+        CREATE INDEX idx_iot_owner ON iot_devices(owner);
+        CREATE TABLE iot_commands (
+          device_id TEXT NOT NULL REFERENCES iot_devices(id) ON DELETE CASCADE,
+          request_id TEXT NOT NULL,
+          command TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('pending','success','failed','unknown')),
+          error TEXT,
+          PRIMARY KEY (device_id, request_id)
+        );
+        CREATE INDEX idx_iot_commands ON iot_commands(device_id, created_at DESC);
+        CREATE UNIQUE INDEX idx_iot_pending ON iot_commands(device_id) WHERE status = 'pending';
+      `);
+      insertMigrationStmt.run(IOT_MIGRATION_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+  if (!selectMigrationStmt.get(BINDING_VERSION)) {
+    db.transaction(() => {
+      if (selectMigrationStmt.get(BINDING_VERSION)) return;
+      db.exec(`
+        CREATE TABLE devices_v10 (
+          id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id) ON DELETE RESTRICT,
+          name TEXT, password_hash BLOB NOT NULL, firmware TEXT, state TEXT, reported_at INTEGER,
+          model TEXT NOT NULL DEFAULT 'ESP-01S', credential_version INTEGER NOT NULL DEFAULT 1,
+          auth_version INTEGER NOT NULL DEFAULT 1, tested INTEGER NOT NULL DEFAULT 0,
+          uncertain INTEGER NOT NULL DEFAULT 0,
+          production_status TEXT NOT NULL DEFAULT 'pending' CHECK(production_status IN ('pending','ready','disabled'))
+        );
+        INSERT INTO devices_v10(id,owner,name,password_hash,firmware,state,reported_at,production_status,uncertain)
+          SELECT d.*, 'ready', EXISTS(SELECT 1 FROM iot_commands c WHERE c.device_id=d.id
+            AND c.status IN ('pending','unknown') AND json_extract(c.command,'$.action')='set') FROM iot_devices d;
+        CREATE TABLE commands_v10 (
+          device_id TEXT NOT NULL REFERENCES devices_v10(id) ON DELETE CASCADE,
+          request_id TEXT NOT NULL, command TEXT NOT NULL, created_at INTEGER NOT NULL,
+          status TEXT NOT NULL CHECK(status IN ('pending','success','failed','unknown')), error TEXT,
+          auth_version INTEGER NOT NULL DEFAULT 1, actor TEXT, PRIMARY KEY(device_id,request_id)
+        );
+        INSERT INTO commands_v10 SELECT c.*,1,d.owner FROM iot_commands c JOIN devices_v10 d ON d.id=c.device_id;
+        DROP TABLE iot_commands;
+        DROP TABLE iot_devices;
+        ALTER TABLE devices_v10 RENAME TO iot_devices;
+        ALTER TABLE commands_v10 RENAME TO iot_commands;
+        CREATE INDEX idx_iot_owner ON iot_devices(owner);
+        CREATE INDEX idx_iot_commands ON iot_commands(device_id,auth_version,created_at DESC);
+        CREATE UNIQUE INDEX idx_iot_pending ON iot_commands(device_id) WHERE status='pending';
+        CREATE TABLE iot_bind_codes (
+          device_id TEXT NOT NULL REFERENCES iot_devices(id) ON DELETE CASCADE,
+          digest BLOB PRIMARY KEY, auth_version INTEGER NOT NULL, issued_at INTEGER NOT NULL,
+          expires_at INTEGER, used_at INTEGER, revoked_at INTEGER
+        );
+        CREATE UNIQUE INDEX idx_iot_code ON iot_bind_codes(device_id) WHERE used_at IS NULL AND revoked_at IS NULL;
+      `);
+      insertMigrationStmt.run(BINDING_VERSION, new Date().toISOString());
     }).immediate();
   }
 }

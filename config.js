@@ -76,6 +76,15 @@ function loadConfig(overrides = {}) {
     accessTokenTtl,
     refreshTokenTtl,
     desktopInternalSecret,
+    iot: {
+      operators: (overrides.iot?.operators ?? process.env.IOT_FACTORY_USERS ?? '').split(',').map(id => id.trim()).filter(Boolean),
+      host: (overrides.iot?.host ?? process.env.IOT_FACTORY_HOST ?? '').trim(),
+      secret: overrides.iot?.secret ?? process.env.IOT_BIND_SECRET ?? '',
+      cert: (overrides.iot?.cert ?? process.env.IOT_TLS_CERT ?? '').trim(),
+      key: (overrides.iot?.key ?? process.env.IOT_TLS_KEY ?? '').trim(),
+      httpsPort: Number(overrides.iot?.httpsPort ?? process.env.IOT_HTTPS_PORT ?? 4001),
+      mqttPort: Number(overrides.iot?.mqttPort ?? process.env.IOT_MQTT_PORT ?? 8883)
+    },
     siteChat: {
       url: (overrides.siteChat?.url ?? process.env.SITE_CHAT_UPSTREAM_URL ?? '').trim(),
       tokenFile: (overrides.siteChat?.tokenFile ?? process.env.SITE_CHAT_UPSTREAM_TOKEN_FILE ?? '').trim()

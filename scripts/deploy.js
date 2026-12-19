@@ -140,6 +140,17 @@ async function main() {
 
   await assertPublicHost(host);
 
+  const identity = process.env.DEPLOY_IDENTITY_FILE;
+  const sshArgs = ['-p', port, '-o', `StrictHostKeyChecking=${identity ? 'yes' : 'accept-new'}`];
+  if (identity) {
+    // rsync also consumes these arguments as a single remote-shell string.
+    if (!/^\/[a-zA-Z0-9_./-]+$/.test(identity) || password) {
+      throw new Error('DEPLOY_IDENTITY_FILE 需要无空格的绝对路径，且不能同时设置 DEPLOY_PASSWORD');
+    }
+    fs.accessSync(identity, fs.constants.R_OK);
+    sshArgs.push('-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-i', identity);
+  }
+
   // 1. 自动递增 package.json 小版本号（patch）
   const { previousVersion, nextVersion } = bumpPackageVersion(PKG_FILE);
   console.log(`[deploy] 版本号已自动提升：v${previousVersion} -> v${nextVersion}`);
@@ -147,7 +158,6 @@ async function main() {
   // 2. 本地构建后端发布包
   run('npm', ['run', 'build'], { cwd: ROOT });
 
-  const sshArgs = ['-p', port, '-o', 'StrictHostKeyChecking=accept-new'];
   const useSshpass = Boolean(password);
 
   if (useSshpass) {
@@ -161,12 +171,12 @@ async function main() {
   }
 
   // 2. 确保远端存放目录存在
-  const mkdirArgs = [...sshArgs, `${user}@${host}`, `mkdir -p '${remoteDir}'`];
-  if (useSshpass) {
-    run('sshpass', ['-p', password, 'ssh', ...mkdirArgs]);
-  } else {
-    run('ssh', mkdirArgs);
+  function runRemote(command) {
+    const args = [...sshArgs, `${user}@${host}`, command];
+    if (useSshpass) run('sshpass', ['-p', password, 'ssh', ...args]);
+    else run('ssh', args);
   }
+  runRemote(`mkdir -p '${remoteDir}'`);
 
   // 3. rsync 同步 dist/ 到服务器（保护服务端 .env、data/、*.db*、node_modules/）
   const rsyncArgs = [
@@ -191,6 +201,10 @@ async function main() {
   }
 
   console.log(`\n[deploy] 后端发布包已推送至：${user}@${host}:${remoteDir}`);
+
+  if (process.env.DEPLOY_SYSTEMD === 'true') {
+    runRemote('systemctl restart chery-backend.service && systemctl is-active chery-backend.service');
+  }
 
   // 5. 请求线上 /api/version 自动校验版本与上线状态
   await verifyOnlineVersion({ host, targetVersion: nextVersion });
@@ -227,7 +241,7 @@ async function verifyOnlineVersion({ host, targetVersion, maxAttempts = 6, inter
   }
 
   console.error(`\n[deploy] ❌ 线上版本校验未通过：重试 ${maxAttempts} 次后，${verifyUrl} 未能返回期望版本 v${targetVersion}`);
-  console.error('[deploy] 请检查服务器上的 PM2 进程状态（pm2 status / pm2 logs chery）。');
+  console.error('[deploy] 请检查目标服务器的主站进程状态和日志。');
   process.exit(1);
 }
 

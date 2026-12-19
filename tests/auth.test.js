@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { Duplex } = require('node:stream');
+const { once } = require('node:events');
+const { openClient } = require('./iotClient');
 const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createApp } = require('../app');
-const { aesEncrypt } = require('../utils/hashers');
+const { aesEncrypt, makePassword } = require('../utils/hashers');
 const { base64UrlEncode } = require('../utils/oidc');
 
 class MemorySocket extends Duplex {
@@ -17,9 +19,10 @@ class MemorySocket extends Duplex {
   }
 }
 
-function invokeApp(app, { method = 'GET', url = '/', headers = {}, body, onWrite } = {}) {
+function invokeApp(app, { method = 'GET', url = '/', headers = {}, body, onWrite, encrypted = false } = {}) {
   return new Promise((resolve, reject) => {
     const socket = new MemorySocket();
+    socket.encrypted = encrypted;
     socket.remoteAddress = '127.0.0.1';
     const req = new http.IncomingMessage(socket);
     req.method = method.toUpperCase();
@@ -84,6 +87,162 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body, onWrite
     });
   });
 }
+
+test('production permits only the configured HTTPS browser origin', async t => {
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  const frontendOrigin = 'https://www.xcherry.top';
+  const app = createApp({ enableLogger: false, config: { sqlitePath: ':memory:', frontendOrigin } });
+  t.after(() => app.locals.db.close());
+  const preflight = origin => invokeApp(app, {
+    url: '/api/version', method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'GET' }
+  });
+  const allowed = await preflight(frontendOrigin);
+  assert.equal(allowed.headers['access-control-allow-origin'], frontendOrigin);
+  assert.match(allowed.headers.vary, /Origin/);
+  for (const origin of ['http://www.xcherry.top', 'https://www.xcherry.top.example', 'http://localhost:5173']) {
+    const denied = await preflight(origin);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers['access-control-allow-origin'], undefined);
+  }
+});
+
+test('IoT API enforces TLS, owner isolation, credential rotation and account-wide IoT logout', { timeout: 5000 }, async t => {
+  const app = createApp({ enableLogger: false, config: { sqlitePath: ':memory:',
+    iot: { operators: 'a', host: 'service.example.test', secret: 's'.repeat(32) } } });
+  const { db, authRepo, tokenService, iot } = app.locals;
+  const session = id => tokenService.issueTokenPair(authRepo.findUserById(id));
+  for (const id of ['a', 'b']) {
+    db.prepare("INSERT INTO users (id,name,created_at,updated_at) VALUES (?,?, 'now','now')").run(id, id);
+  }
+  const user = session('a'), other = session('b'), second = session('a');
+  const call = (method, path, body, account = user, encrypted = true) => invokeApp(app, {
+    url: `/api/iot/${path}`, method, headers: { authorization: account.accessToken }, body, encrypted
+  });
+  assert.equal((await call('GET', 'devices')).status, 503);
+  const { broker } = await iot.open();
+  t.after(async () => {
+    await new Promise(resolve => broker.close(resolve));
+    db.close();
+  });
+  assert.equal((await call('GET', 'devices', undefined, user, false)).status, 403);
+  assert.equal((await call('GET', 'devices', undefined, {})).status, 401);
+  const deviceId = 'esp01-112233aabbcc';
+  const path = `devices/${deviceId}`;
+  const body = { deviceId, name: '打印机' };
+  db.prepare("UPDATE users SET password_hash=? WHERE id='a'").run(makePassword('secret'));
+  const admin = 'admin/devices';
+  const factory = `${admin}/${deviceId}`;
+  assert.equal((await call('POST', 'devices', body)).status, 404);
+  assert.equal((await call('POST', `${admin}/provision`, body, other)).status, 403);
+  const created = await call('POST', `${admin}/provision`, body);
+  assert.equal(created.status, 201);
+  assert.equal(created.json.data.host, 'service.example.test');
+  assert.equal(created.json.data.port, 8883);
+  assert.equal(created.json.data.tls, true);
+  assert.equal(created.json.data.password.length, 43);
+  assert.equal((await call('POST', `${admin}/provision`, body)).status, 409);
+  assert.equal((await call('POST', `${factory}/release`, {})).status, 409);
+  await openClient(t, broker, created.json.data);
+  const disconnected = once(broker, 'clientDisconnect');
+  const changed = await call('POST', `${factory}/rotate`, {});
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.data.tls, true);
+  assert.equal(changed.json.data.port, 8883);
+  await disconnected;
+  assert.notEqual(changed.json.data.password, created.json.data.password);
+  await assert.rejects(openClient(t, broker, created.json.data), /authorized/i);
+  const prefix = `chery/v1/devices/${deviceId}/`;
+  const state = { relay: true, sessionId: '87a492bcf13d8e20', seq: 1, source: 'button', uptime: 10, rssi: -53 };
+  const info = { deviceId, type: 'relay', model: 'ESP-01S', firmware: '0.3.0', protocol: 1, capabilities: ['relay'] };
+  async function connect() {
+    const client = await openClient(t, broker, changed.json.data);
+    await client.subscribeAsync(prefix + 'cmd', { qos: 1 });
+    const incoming = once(client, 'message');
+    for (const [key, value] of Object.entries({ info: JSON.stringify(info), state: JSON.stringify(state), availability: 'online' })) {
+      await client.publishAsync(prefix + key, value, { qos: 1, retain: true });
+    }
+    const probe = JSON.parse((await incoming)[1]);
+    assert.equal(probe.action, 'get');
+    await client.publishAsync(prefix + 'ack', JSON.stringify({ ...state, ok: true, requestId: probe.requestId }), { qos: 1 });
+    await client.publishAsync(prefix + 'state', JSON.stringify(state), { qos: 1, retain: true });
+    return client;
+  }
+  const station = await connect();
+  assert.deepEqual((await call('GET', 'devices')).json.data, []);
+  const offline = once(broker, 'clientDisconnect');
+  station.end();
+  await offline;
+  const released = await call('POST', `${factory}/release`, {});
+  assert.equal(released.status, 200);
+  assert.equal((await call('POST', `${factory}/release`, {})).status, 409);
+  const binding = (await call('POST', `${factory}/reissue`, {})).json.data;
+  assert.equal((await call('POST', 'devices/bind', released.json.data)).status, 409);
+  db.prepare('UPDATE iot_bind_codes SET expires_at=0 WHERE device_id=?').run(deviceId);
+  assert.equal((await call('POST', 'devices/bind', binding, other)).status, 409);
+  const replacement = (await call('POST', `${factory}/reissue`, {})).json.data;
+  const attempts = await Promise.all([user, second].map(account => call('POST', 'devices/bind', replacement, account)));
+  assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await call('GET', path)).json.data.state, null);
+  const legacyList = await invokeApp(app, {
+    url: '/api/device/list', headers: { authorization: user.accessToken }, encrypted: true
+  });
+  assert.equal(legacyList.json.data[0]._id, deviceId);
+  assert.doesNotMatch(legacyList.text, /password|hash/i);
+  assert.equal((await call('POST', 'devices/bind', replacement, other)).status, 409);
+  assert.deepEqual((await call('GET', 'devices', undefined, other)).json.data, []);
+  assert.equal((await call('POST', `${path}/password`, {}, other)).status, 404);
+  assert.equal((await call('POST', `${path}/commands`, { action: 'get', requestId: 'read' }, other)).status, 404);
+  assert.equal((await call('DELETE', path, undefined, other)).status, 404);
+  assert.equal((await call('PATCH', path, { name: 'Voron' })).status, 200);
+  const detail = await call('GET', path);
+  assert.equal(detail.json.data.name, 'Voron');
+  assert.doesNotMatch(detail.text, /password|hash/i);
+  assert.equal((await call('POST', `${path}/commands`, { action: 'get', requestId: 'read' })).status, 409);
+  const device = await connect();
+  const ticket = (await call('POST', 'mqtt-ticket', {}, second)).json.data;
+  const browser = await openClient(t, broker, ticket);
+  await browser.subscribeAsync(ticket.topic, { qos: 1 });
+  const command = { action: 'set', requestId: 'off-1', expectedSeq: 1, sessionId: state.sessionId, relay: false };
+  const incoming = once(device, 'message');
+  const feedback = once(browser, 'message');
+  assert.equal((await call('POST', `${path}/commands`, command)).status, 202);
+  assert.deepEqual(JSON.parse((await incoming)[1]), command);
+  assert.equal(JSON.parse((await feedback)[1]).event, 'pending');
+  assert.equal((await call('POST', `${path}/unbind`, { password: 'secret' })).status, 409);
+  const result = { ...state, relay: false, seq: 2, source: 'mqtt' };
+  const ack = { sessionId: state.sessionId, seq: 2, relay: false, ok: true, requestId: command.requestId };
+  await device.publishAsync(prefix + 'ack', JSON.stringify(ack), { qos: 1 });
+  await device.publishAsync(prefix + 'state', JSON.stringify(result), { qos: 1, retain: true });
+  const updated = (await call('GET', path)).json.data;
+  assert.deepEqual(updated.state, result);
+  assert.equal(updated.commands[0].status, 'success');
+  const revoked = once(broker, 'clientDisconnect');
+  await invokeApp(app, { url: '/api/logout', method: 'POST', body: { refreshToken: user.refreshToken } });
+  const [closed] = await revoked;
+  assert.equal(closed.id, `chx_${ticket.clientId}`);
+  assert.equal((await call('GET', path, undefined, session('a'))).json.data.online, true);
+  assert.equal((await call('POST', 'mqtt-ticket', {}, second)).status, 403);
+  assert.equal((await call('GET', path, undefined, second)).status, 403);
+  const current = session('a');
+  assert.equal((await call('DELETE', path, undefined, current)).status, 404);
+  assert.equal((await call('POST', `${path}/unbind`, { password: 'wrong' }, current)).status, 403);
+  const transfer = await call('POST', `${path}/unbind`, { password: 'secret', transfer: true }, current);
+  assert.equal(transfer.status, 200);
+  assert.equal((await call('GET', path, undefined, current)).status, 404);
+  assert.equal((await call('POST', 'devices/bind', transfer.json.data, other)).status, 200);
+  const rebound = (await call('GET', path, undefined, other)).json.data;
+  assert.equal(rebound.state, null);
+  assert.equal(rebound.name, deviceId);
+  assert.deepEqual(rebound.commands.map(c => c.action), ['get']);
+  assert.equal((await call('POST', `${path}/commands`, command, other)).status, 409);
+  assert.equal((await call('POST', `${factory}/disable`, {}, current)).status, 200);
+  await assert.rejects(openClient(t, broker, changed.json.data), /authorized/i);
+});
 
 test('Chat API reconciles stop, duplicate sends, stream recovery and logout with isolated transport', { timeout: 5000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'site-chat-'));
@@ -378,6 +537,7 @@ function createSignedIdToken({
   name,
   preferredUsername,
   email,
+  authTime,
   expOffsetSec = 300
 }) {
   const header = { alg: 'RS256', typ: 'JWT', kid };
@@ -387,6 +547,7 @@ function createSignedIdToken({
     sub,
     aud: clientId,
     iat: nowSec,
+    auth_time: authTime,
     exp: nowSec + expOffsetSec,
     nonce,
     name,
@@ -585,7 +746,7 @@ test('受控注册与邀请码闭环：禁止无邀请码随意注册，chery �
   assert.equal(logoutRes.status, 200);
 });
 
-test('Pocket ID 在线配置、chery 同名自动合并、以及陌生 Pocket ID 强制邀请码激活闭环', async () => {
+test('Pocket ID 在线配置、chery 同名自动合并、陌生 Pocket ID 强制邀请码激活及设备解绑验证', async t => {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicJwk = {
     ...publicKey.export({ format: 'jwk' }),
@@ -598,6 +759,7 @@ test('Pocket ID 在线配置、chery 同名自动合并、以及陌生 Pocket ID
   const clientId = 'chery-web-client';
   const clientSecret = 'chery-web-secret';
   let currentNonce = '';
+  let authTime;
   let lastCodeVerifier = '';
   let currentSub = 'pocket-chery-001';
   let currentName = 'chery';
@@ -632,6 +794,7 @@ test('Pocket ID 在线配置、chery 同名自动合并、以及陌生 Pocket ID
         clientId,
         sub: currentSub,
         nonce: currentNonce,
+        authTime,
         name: currentName,
         preferredUsername: currentPreferredUsername,
         email: currentEmail
@@ -809,6 +972,36 @@ test('Pocket ID 在线配置、chery 同名自动合并、以及陌生 Pocket ID
     'oidcCode'
   );
   assert.ok(oidcCode3);
+
+  const { db, iot } = app.locals;
+  const { broker } = await iot.open();
+  t.after(async () => {
+    await new Promise(resolve => broker.close(resolve));
+    db.close();
+  });
+  const id = 'esp01-aabbccddeeff';
+  db.prepare(`INSERT INTO iot_devices(id,owner,name,password_hash,production_status)
+    VALUES (?,?,'test',randomblob(32),'ready')`).run(id, carolActivate.json.data.user.id);
+  const request = (operation, body) => invokeApp(app, {
+    method: 'POST', encrypted: true, url: `/api/iot/devices/${id}/${operation}`,
+    headers: { Authorization: carolActivate.json.data.accessToken }, body
+  });
+  async function verify() {
+    const challenge = await request('reauth', {});
+    assert.equal(challenge.status, 200);
+    const params = new URL(challenge.json.data.url).searchParams;
+    assert.equal(params.get('max_age'), '0');
+    currentNonce = params.get('nonce');
+    return invokeApp(app, { url: `/api/auth/pocket-id/callback?code=proof&state=${params.get('state')}` });
+  }
+  assert.equal((await verify()).status, 403);
+  authTime = Math.floor(Date.now()/1000) + 1;
+  const verified = await verify();
+  assert.equal(verified.status, 200);
+  const proof = verified.text.split('\n').at(-1);
+  assert.match(proof, /^[a-f0-9]{32}$/);
+  assert.equal((await request('unbind', { proof })).status, 200);
+  assert.equal(db.prepare('SELECT owner FROM iot_devices WHERE id=?').get(id).owner, null);
 });
 
 test('accessToken 过期返回 401 时，通过 refreshToken 无感刷新并重放 /api/userinfo 成功', async () => {
