@@ -100,12 +100,18 @@ npm run dispose    # 在服务器端通过本地 pm2 启动并开启代码监听
 后端构建与推送由 [`workspace/backend/scripts/build.js`](../../workspace/backend/scripts/build.js)、[`workspace/backend/scripts/deploy.js`](../../workspace/backend/scripts/deploy.js) 配合完成：
 
 1. **本地构建与推送（`pnpm deploy:backend`）**：
-   - 读取 `workspace/backend/.env` 中的 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_REMOTE_DIR`（默认约定为 `/var/www/chery-backend/`），并校验目标为公网地址。可用 `DEPLOY_IDENTITY_FILE` 指定本机 SSH 私钥绝对路径（不含空格），此时仅使用指定身份并要求主机已受信任。分机目标及上线关口见[迁移计划](../plan/web-backend-migration/README.md)。
+   - 读取 `workspace/backend/.env` 中的 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_REMOTE_DIR`（默认约定为 `/var/www/chery-backend/`），并校验目标为公网地址。可用 `DEPLOY_IDENTITY_FILE` 指定本机 SSH 私钥绝对路径（不含空格），此时仅使用指定身份并要求主机已受信任。
    - 自动递增 `workspace/backend/package.json` 的末位修订号（patch：`X.Y.Z` → `X.Y.(Z+1)`；前端 `pnpm deploy:frontend` 同理在构建前自动递增 `workspace/frontend/package.json` 的末位修订号并注入 `__APP_VERSION__`）。
    - 调用`build.js`将运行时代码（含认证中间件和独立`desktop/`）、环境模板、生产版`package.json`、从根锁导出的生产`pnpm-lock.yaml`及桌面许可通知输出到`workspace/backend/dist/`；具体复制边界见`RUNTIME_DIRS`/`RUNTIME_FILES`，manifest由`buildProductionPackageJson`生成（含`pm2`，不含`nodemon`）。运行基线及两进程配置见[桌面部署指南](../desktop/deployment.md)。
    - 通过 `rsync -az --delete` 将 `dist/` 同步至 `/var/www/chery-backend/`，同时通过 `--exclude` 保护服务端的 `.env`、`data/`、`*.db*` 与 `node_modules/`。
    - 生产 `DEPLOY_HOST=service.xcherry.top`、`DEPLOY_PORT=22`、`DEPLOY_SYSTEMD=true`。推送成功后通过同一 SSH 身份重启并检查 `chery-backend.service`，随后轮询 `https://${host}/api/version`。其他环境未启用开关时仍由各自进程管理器重载。前端发布目标仍为 www。
 2. **服务端运维**：`service` 以 systemd 运行，环境、日志、网关和独立桌面重启见[实际发布与后续更新](../desktop/deployment.md#11-实际发布与后续更新)。依赖变化时先按生产锁在目标平台准备依赖；脚本不安装依赖。主站重启会断开 MQTT，需核验设备重连。
+
+### 分机部署与恢复
+
+`www` 托管前端并保留旧 API 的 HTTPS 兼容代理；`service` 是唯一写端。发布后核对版本、HTTPS 来源预检、登录刷新、Chat 流、桌面与设备长连接。`certbot.timer` 续证后由 `40-chery` 钩子重载 Nginx、更新受限证书副本并重启主站，核对 443 和 8883 的证书链、主机名与设备重连。Pocket ID 见[认证运维](../auth/README.md)。
+
+回退前先停写并保全最新数据，核对 SQLite 版本、完整性和外键后再切换单一写端。迁移快照位于 `www:/var/backups/chery-cutover-20261217` 和 `service:/var/backups/chery-migration/final`，禁止用旧 009 库直接覆盖现库。清理备份或旧 Chat 代理来源前须单独确认。
 
 ## 5. 各分支开发流程
 

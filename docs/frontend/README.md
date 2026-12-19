@@ -16,7 +16,7 @@ MQTT 工作台的设备控制、设备管理及平台反馈见[继电器控制](
 | 调整外部站点与搜索打开方式 | [打开方式状态](../../workspace/frontend/src/stores/link-opening.ts)：`useLinkOpeningStore`；[首页](../../workspace/frontend/src/pages/main/entrance/index.vue)：`.opening-mode`；[站点条目](../../workspace/frontend/src/pages/main/entrance/SiteCard.vue)；[顶部搜索](../../workspace/frontend/src/pages/main/entrance/search.vue)：`search` | `npm run test:frontend`；两种打开方式、刷新恢复、跨标签同步与键盘操作人工检查 |
 | 调整工作台分栏、报文详情位置 | [工作台样式](../../workspace/frontend/src/pages/main/mqtt/workspace.css)：`.workspace-grid`、`.data-column`、`.monitor-panel.has-selection`；[消息视图](../../workspace/frontend/src/pages/main/mqtt/MessageMonitor.vue) | `npm run build:frontend`；连接区、主题列表、消息详情人工检查 |
 | 调整应用可用内容区 | [应用容器](../../workspace/frontend/src/components/layer/container.vue)：`.main-column`；[标签容器](../../workspace/frontend/src/components/layer/TabManage.vue)：`.fill-content` | 展开/收起侧栏，检查横向溢出与键盘顺序 |
-| 调整站内 Chat 正文、分支与输入区 | `chat` 命名路由（站点左侧目录树）；[站内 Chat 工作区](../../workspace/frontend/src/features/chat/ChatWorkspace.vue)：`ChatWorkspace`；[对话展示模型](../../workspace/frontend/src/features/chat/conversation.ts)：`getConversationPath`。Markdown 禁用原始 HTML 和远程媒体，仅启用无凭据 HTTP(S) 链接。上线进度见[当前计划](../plan/site-chat/README.md) | [Chat 定向回归](../../workspace/frontend/tests/chat-conversation.test.mjs)、`npm run test:frontend`；实机验收见计划 |
+| 调整站内 Chat 正文、分支与输入区 | `chat` 命名路由；[站内 Chat 工作区](../../workspace/frontend/src/features/chat/ChatWorkspace.vue)：`ChatWorkspace`；[对话展示模型](../../workspace/frontend/src/features/chat/conversation.ts)：`getConversationPath`。Markdown 禁用原始 HTML 和远程媒体，仅启用无凭据 HTTP(S) 链接。 | [Chat 定向回归](../../workspace/frontend/tests/chat-conversation.test.mjs)、`npm run test:frontend`；[实机核对](chat-history.md#代码与验证) |
 | 调整站内 Chat 准入、历史或删除 | [站内 Chat 历史](chat-history.md) | `npm run test:backend` |
 | 同账号文本同步与图片文件直传 | [设备互传](device-transfer.md) | `npm run test:frontend`、`npm run test:backend` |
 | 维护首页备案号与版本号 | [首页](../../workspace/frontend/src/pages/main/entrance/index.vue)：`.entrance-footer`；[构建配置](../../workspace/frontend/vite.config.ts) | `npm run test:frontend`、`npm run build:frontend`；检查备案号、版本号与页脚提示同行及键盘访问 |
@@ -108,7 +108,7 @@ noVNC 的个人服务入口目标是统一打开小主机控制页，而非直�
 
 助手回答在生成时和终态都以 Markdown 排版。长文限制行长，标题、重点、列表和引用使用站点主题色区分层次；宽表格与代码块在各自区域横向滚动。生成时链接和复制控件保持锁定；复制原文保留 Markdown，复制显示保留渲染结构。
 
-消息框右上角同排显示复制图标，用户消息额外显示返回箭头「撤回并编辑」，图标悬停显示操作名称；同一操作栏左侧显示本地发送时间。分支节点浮层也显示发送时间及上下文估算（数值、上限和百分比）。撤回回填原问题，重发在原轮次同一层创建分支，保留旧问答与后代。进入 Chat 时触屏用户点按输入框开始输入，鼠标设备自动聚焦；撤回仍聚焦输入框。模型、思考档和联网搜索同排，统一字号和控件高度；前两项使用组件库下拉框。可用时联网搜索以可高亮标签开启，按本站账号记住本机选择；实际发送仍受模型和档位能力约束。生成时发送原位切换为停止，生成锁同时约束树、撤回、复制、步骤详情、来源链接和输入区，新建仍可使用。只有新到达的活动步骤和首次点开的详情可逐字呈现，遵循站点动效偏好；历史恢复可静态显示。服务契约见[站内 Chat 历史](chat-history.md)，上线和实机验收见[站内 Chat 计划](../plan/site-chat/README.md)。
+消息框右上角同排显示复制图标，用户消息额外显示返回箭头「撤回并编辑」，图标悬停显示操作名称；同一操作栏左侧显示本地发送时间。分支节点浮层也显示发送时间及上下文估算（数值、上限和百分比）。撤回回填原问题，重发在原轮次同一层创建分支，保留旧问答与后代。进入 Chat 时触屏用户点按输入框开始输入，鼠标设备自动聚焦；撤回仍聚焦输入框。模型、思考档和联网搜索同排，统一字号和控件高度；前两项使用组件库下拉框。可用时联网搜索以可高亮标签开启，按本站账号记住本机选择；实际发送仍受模型和档位能力约束。生成时发送原位切换为停止，生成锁同时约束树、撤回、复制、步骤详情、来源链接和输入区，新建仍可使用。只有新到达的活动步骤和首次点开的详情可逐字呈现，遵循站点动效偏好；历史恢复可静态显示。服务契约见[站内 Chat 历史](chat-history.md)。
 
 GSAP 核心通过 [动效加载器](../../workspace/frontend/src/utils/motion-engine.ts) 的 `loadMotionEngine` 动态加载，仅用于文字反馈等交互动效，并在动效允许且有可见目标时请求；静置重点编排使用原生定时器，不启动常驻 GSAP 时间线。不全量引入插件，也不让首页静态依赖携带动画引擎。加载失败保留内容与原生交互。GSAP context 限定组件作用域，卸载时 revert；文字仅在首次鼠标交互时拆字，避免对整个目录预先扩张 DOM。边框与图形优先动画 transform/opacity；文字高光仅对当前重点或悬浮名称执行小范围 background-position 绘制，不对正文或全列表持续重绘。
 

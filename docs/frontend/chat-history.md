@@ -2,7 +2,7 @@
 
 站内 Chat 向所有有效登录账号开放，侧栏入口仅在登录后显示。历史归账号且保留至主动删除；管理员在站内也只能访问自己的会话和请求。退出或切换账号时清空浏览器中的 Chat 私有状态并断开当前订阅，已受理的生成继续在服务端执行。上游模型配置、预设及工具权限由 cheryNyxus 管理。
 
-此页维护共享历史契约。现网切换状态见[发布记录](../plan/site-chat/web-integration.md#公网发布记录)。
+此页维护共享历史、图片附件与流式生成契约。
 
 ## 本站历史接口
 
@@ -23,7 +23,7 @@ HTTP 使用本站 `{data,status,msg}`。Chat 接口复用 [账号与 Token](../a
 
 图片功能向所有有效登录账号开放。启用图片能力时，能力查询返回 `images` 限制和各模型的 `image` 标记。`POST /api/chat/images` 以 `application/octet-stream` 预上传单张静态 PNG／JPEG，`X-Image-Name` 为 URL 编码的文件名；返回 cheryNyxus 的图片 `{id,name}`。`DELETE /api/chat/images/:id` 撤销本人尚未绑定的图片。未使用的预上传按 cheryNyxus 文件清理规则回收。
 
-发送请求可附上有序 `imageIds`。仅附一张图片时 `text` 可为空字符串；无图片或附多张时须有非空文字。纯图片消息保存为空正文和原图附件，默认描述提示仅用于模型请求。上游在原请求受理事务中绑定附件，未绑定图片不出现在历史与工作台。历史详情中的 `turn.images` 只含图片 ID 和名称；通过 `GET /api/chat/conversations/:conversationId/images/:id` 鉴权读取原图，响应不缓存。Express 校验会话关联并转发，cheryNyxus 保存与核对附件归属。重试复用本轮已绑定的原图；撤回编辑可保留、增删附件；追问仅沿当前分支加载图片，超过图片上下文上限时按完整问答裁剪。本站移除会话只解除关联；工作台彻底清除后图片不可读取，无引用文件由上游回收。此能力的发布状态见[图片发送与识别计划](../plan/site-chat/image-input.md)。
+发送请求可附上有序 `imageIds`。仅附一张图片时 `text` 可为空字符串；无图片或附多张时须有非空文字。纯图片消息保存为空正文和原图附件，默认描述提示仅用于模型请求。上游在原请求受理事务中绑定附件，未绑定图片不出现在历史与工作台。历史详情中的 `turn.images` 只含图片 ID 和名称；通过 `GET /api/chat/conversations/:conversationId/images/:id` 鉴权读取原图，响应不缓存。Express 校验会话关联并转发，cheryNyxus 保存与核对附件归属。重试复用本轮已绑定的原图；撤回编辑可保留、增删附件；追问仅沿当前分支加载图片，超过图片上下文上限时按完整问答裁剪。本站移除会话只解除关联；工作台彻底清除后图片不可读取，无引用文件由上游回收。
 
 `GET /api/chat/requests/:requestId` 通过原键对账，返回受理回执及版本，或已记录的拒绝／停止状态。未查到返回 404，原会话已删除返回 410。`POST /api/chat/requests/:requestId/stop` 幂等停止对应尝试；如果先于受理，记录停止并阻止该键启动。明确拒绝的机器码置于 `data.code`。
 
@@ -41,6 +41,7 @@ HTTP 使用本站 `{data,status,msg}`。Chat 接口复用 [账号与 Token](../a
 
 ## 代码与验证
 
+- 在[站内 Chat](https://www.xcherry.top/#/main/services/chat) 用同一账号跨端核对单图、图文搜索、停止与刷新恢复、撤回后分支及工作台历史。换另一账号确认会话和原图均不可访问。
 - [`createApp`](../../workspace/backend/app.js) 挂载 [`createSharedChat`](../../workspace/backend/routes/sharedChat.js)，校验本站登录会话及归属，再调用私网历史和生成接口。新会话受理回执丢失时，用原请求键对账，无需重发问题。
 - cheryNyxus `apps/backend/src/service/siteChat/` 维护站内分支、尝试和请求键，并复用工作台会话与消息存储。工作台可查看、归档和彻底删除站内会话；发送和编辑仅通过本站专用预设。模型上下文只使用选定路径上的完整祖先问答及当前问题。
 - 浏览器由 [`useChat`](../../workspace/frontend/src/features/chat/useChat.ts) 管理生成、订阅及切换账号；[`auth.test.js`](../../workspace/backend/tests/auth.test.js) 随 `npm run test:backend` 验证准入、隔离、停止、注销、恢复及解除关联。

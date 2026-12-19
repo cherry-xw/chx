@@ -2,11 +2,13 @@
 
 本领域维护前后端多用户认证与受控准入体系：支持本地账号密码登录、基于管理员（`chery`）邀请码的受控注册、以及 Pocket ID OIDC（Authorization Code + PKCE）登录与在线配置；后端使用 SQLite（`better-sqlite3`）持久化多用户身份、邀请码、系统认证配置与 Refresh Token 会话，前端基于 `chery-fetch` 洋葱中间件实现双 Token（`accessToken` + `refreshToken`）无感自动刷新，并提供管理员专用页面（`/main/admin`）。
 
-主站生产构建通过 [云端地址](../../workspace/frontend/src/api/cloudOrigin.ts) 统一选择 API、刷新、登录和长连接目标。生产 API 只接受 `FRONTEND_ORIGIN` 对应的 HTTPS 浏览器来源，仍单独鉴权。回调 URI 与登录后返回的前端域名分别配置。实际切换见[迁移计划](../plan/web-backend-migration/README.md)。
+主站生产构建通过 [云端地址](../../workspace/frontend/src/api/cloudOrigin.ts) 统一选择 API、刷新、登录和长连接目标。生产 API 只接受 `FRONTEND_ORIGIN` 对应的 HTTPS 浏览器来源，仍单独鉴权。回调 URI 与登录后返回的前端域名分别配置。见[分机部署与恢复](../guides/monorepo.md#分机部署与恢复)。
 
 ## 任务定位
 
-Pocket ID 独立运行在 `service`，公网地址 `https://pocket.xcherry.top`。在 `/root/pocketid` 使用 `docker compose ps`、`docker compose exec -T pocket-id /app/pocket-id healthcheck` 检查；Nginx `pocket-id.conf` 转至回环 14110，独立 Certbot 证书由 `45-pocket-id` 钩子重载。`pocket-id-backup.timer` 每日 04:17 UTC 运行 `backup.sh`，`/root/pocketid-backups` 滚动保留 6 份。恢复须先停写，保全当前目录；备份包根部的数据库与 uploads 放回 `data/`，核对属主及 WAL，配套 `.env` 和 Compose 文件放项目根。切换状态见[迁移记录](../plan/web-backend-migration/cutover.md#pocket-id)。
+Pocket ID 独立运行在 `service`，公网地址 `https://pocket.xcherry.top`。在 `/root/pocketid` 使用 `docker compose ps`、`docker compose exec -T pocket-id /app/pocket-id healthcheck` 检查；Nginx `pocket-id.conf` 转至回环 14110，独立 Certbot 证书由 `45-pocket-id` 钩子重载。`pocket-id-backup.timer` 每日 04:17 UTC 运行 `backup.sh`，`/root/pocketid-backups` 滚动保留 6 份。恢复须先停写，保全当前目录；备份包根部的数据库与 uploads 放回 `data/`，核对属主及 WAL，配套 `.env` 和 Compose 文件放项目根。
+
+旧机续证或移除代理前，核对 `pocket.xcherry.top` 的 DNS 是否已直达 `service`，复验通行密钥及客户端登录。若旧证书仍包含 pocket，须保留 www、hermes 的覆盖并更新站点配置，不直接删除共用证书。
 
 | 修改意图 | 代码入口与关键符号 | 验证入口 |
 | --- | --- | --- |
