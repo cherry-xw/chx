@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
-import { Compass, Monitor, Moon, Sunny, User, Setting } from '@element-plus/icons-vue'
+import { Compass, Monitor, Moon, Sunny, User, Setting, Search, Close } from '@element-plus/icons-vue'
 import { ElButton, ElMessage, ElPopover } from 'element-plus'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/message/style/css'
@@ -23,7 +23,22 @@ import ActivityGlyph from '@/components/ActivityGlyph.vue'
 import { useActivityMotionStore } from '@/stores/activity-motion'
 
 defineOptions({ name: 'HeaderView' })
+const props = defineProps<{ compact: boolean; tabCount: number; tabsOpen: boolean }>()
+const emit = defineEmits<{ openTabs: [] }>()
+const searching = ref(false)
+const searchButton = ref<HTMLButtonElement>()
+const searchField = ref<InstanceType<typeof HeaderSearch>>()
+function openSearch() {
+  if (!props.compact) return
+  searching.value = true
+  void nextTick(() => searchField.value?.focus())
+}
+function closeSearch() {
+  searching.value = false
+  void nextTick(() => searchButton.value?.focus())
+}
 const route = useRoute()
+watch([() => props.compact, () => route.name], () => { searching.value = false })
 const router = useRouter()
 const theme = useModeStore()
 const activityMotion = useActivityMotionStore()
@@ -37,7 +52,7 @@ const isAdmin = computed(
       .toLowerCase() === 'chery'
 )
 const { name2Nav } = useNavStore()
-const pageName = computed(() => name2Nav[String(route.name)]?.label ?? '首页')
+const pageName = computed(() => name2Nav[String(route.meta.tabName || route.name)]?.label ?? '首页')
 const searchKeyword = ref('')
 const themeOptions: { value: ThemePreference; label: string; icon: typeof Sunny }[] = [
   { value: 'light', label: '浅色模式', icon: Sunny },
@@ -116,11 +131,18 @@ async function logout() {
 </script>
 
 <template>
-  <header class="page-header">
-    <div class="page-location">
+  <header class="page-header" :class="{ compact, searching }" @keydown.esc="searching && closeSearch()">
+    <button v-if="compact && !searching" type="button" class="page-switcher" aria-haspopup="dialog"
+      :aria-expanded="tabsOpen" :aria-label="`${pageName}，站内页签，已打开 ${tabCount} 页`" @click="emit('openTabs')">
+      <span class="page-title">{{ pageName }}</span>
+      <span class="tab-count">{{ tabCount }}</span>
+    </button>
+    <div v-if="!compact" class="page-location">
       <Compass /><span>{{ pageName }}</span>
     </div>
-    <HeaderSearch v-model="searchKeyword" class="toolbar-search" />
+    <HeaderSearch v-show="!compact || searching" ref="searchField" v-model="searchKeyword" class="toolbar-search" @request-focus="openSearch" />
+    <button v-if="compact && searching" type="button" class="mobile-action" aria-label="收起站外搜索" @click="closeSearch"><Close /></button>
+    <button v-if="compact && !searching" ref="searchButton" type="button" class="mobile-action" aria-label="展开站外搜索" @click="openSearch"><Search /></button>
     <button
       type="button"
       class="activity-toggle"
@@ -424,6 +446,70 @@ async function logout() {
   .activity-toggle > span:not(.activity-glyph) {
     display: none;
   }
+}
+.page-header.compact {
+  gap: 2px;
+  padding: 2px 6px;
+  height: auto;
+  min-height: 49px;
+  flex-wrap: nowrap;
+}
+.page-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  min-height: var(--touch-target);
+  min-width: 0;
+  color: var(--color-heading);
+  font-size: 17px;
+  font-weight: 600;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.page-switcher::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.page-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact .user-button span, .compact .appearance-button span,
+.compact .activity-toggle > span:not(.activity-glyph),
+.searching .activity-toggle, .searching .appearance-button, .searching .user-button {
+  display: none;
+}
+.compact .user-button, .compact .appearance-button, .compact .activity-toggle, .mobile-action {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  justify-content: center;
+  border: 0;
+  cursor: pointer;
+}
+.mobile-action {
+  display: grid;
+  place-items: center;
+  color: var(--color-text);
+}
+.mobile-action svg { width: 20px; height: 20px; }
+.tab-count {
+  min-width: 21px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  font: 600 14px/20px monospace;
+}
+@media (pointer: coarse) {
+  .appearance-panel .theme-picker button, .palette-picker select, .logout-button {
+    min-height: var(--touch-target);
+  }
+  .palette-picker select { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .appearance-button {

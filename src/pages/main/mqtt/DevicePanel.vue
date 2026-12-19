@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onDeactivated, ref, watch } from 'vue'
+import { Loading, Refresh } from '@element-plus/icons-vue'
 import { relayApi, type RelayDevice } from '@/api/devices'
 import { esp01Id, useRelayControl } from './useRelayControl'
 import MessageMonitor from './MessageMonitor.vue'
@@ -18,7 +19,9 @@ const {
   feed,
   streaming,
   credentials,
-  refresh,
+  refreshManually,
+  refreshing,
+  refreshed,
   operate,
   send
 } = useRelayControl()
@@ -45,7 +48,7 @@ const sources = { boot: '上电', button: '本地按键', mqtt: 'MQTT' }
 const results = {
   pending: '等待设备回执',
   success: '设备已确认',
-  failed: '设备拒绝',
+  failed: '指令失败',
   unknown: '结果未知'
 }
 const reasons: Record<string, string> = {
@@ -135,7 +138,8 @@ async function ask(action: Action, device: RelayDevice) {
       const result = await relayApi.verify(device.deviceId)
       if (selection.value === current) verificationUrl.value = result.url
     } catch (error) {
-      actionError.value = error instanceof Error ? error.message : '无法发起身份验证'
+      if (selection.value === current)
+        actionError.value = error instanceof Error ? error.message : '无法发起身份验证'
     }
   }
 }
@@ -144,6 +148,7 @@ function confirmAction() {
   if (!selection.value || disabled.value) return
   // Keep the exact session and sequence shown before the confirmation opened.
   const { action, device } = selection.value
+  if (action === 'rename' && !newName.value.trim()) return
   dialog.value?.close()
   selection.value = undefined
   switch (action) {
@@ -218,17 +223,32 @@ onDeactivated(dismiss)
     <header class="relay-header row">
       <h1>{{ view === 'manage' ? '设备管理' : '设备控制' }}</h1>
       <div class="row">
-        <span role="status"
-          >{{ online }} / {{ devices.length }} 在线 ·
-          {{ loadError ? '同步中断' : streaming ? '实时同步' : '定时同步' }}</span
+        <span role="status">
+          {{ online }} / {{ devices.length }} 在线 ·
+          <template v-if="refreshing">正在刷新列表…</template>
+          <template v-else-if="loadError">同步中断</template>
+          <strong v-else-if="refreshed" class="active">列表刷新成功</strong>
+          <template v-else>{{ streaming ? '实时同步' : '定时同步' }}</template>
+        </span>
+        <button
+          class="refresh-list"
+          type="button"
+          :disabled="loading || busy || refreshing"
+          :aria-busy="refreshing"
+          @click="refreshManually"
         >
-        <button type="button" :disabled="loading || busy" @click="refresh">刷新列表</button>
+          <Loading v-if="refreshing" aria-hidden="true" />
+          <Refresh v-else aria-hidden="true" />
+          {{ refreshing ? '刷新中…' : loadError ? '点击重试' : '刷新列表' }}
+        </button>
       </div>
     </header>
     <p v-if="feed.error.value && !loadError" role="status">
       {{ feed.error.value }}，正通过 HTTPS 核对状态。
     </p>
-    <p v-if="loadError" role="alert" class="danger">{{ loadError }}。设备信息可能已过期。</p>
+    <p v-if="loadError && !refreshing" role="alert" class="danger">
+      列表刷新失败：{{ loadError }}。设备信息可能已过期。
+    </p>
     <p v-if="loading" role="status">正在读取设备…</p>
     <template v-if="view === 'manage'">
       <p>拍摄或选择包装卡、转让页上的二维码，也可手动填写。设备离线时仍可绑定。</p>
@@ -245,6 +265,8 @@ onDeactivated(dismiss)
           >设备 ID
           <input
             v-model.trim="deviceId"
+            autocapitalize="off"
+            :spellcheck="false"
             required
             :pattern="esp01Id.source"
             maxlength="18"
@@ -257,6 +279,8 @@ onDeactivated(dismiss)
         <label
           >绑定码<input
             v-model.trim="bindCode"
+            autocapitalize="characters"
+            :spellcheck="false"
             required
             minlength="26"
             maxlength="26"
@@ -272,9 +296,10 @@ onDeactivated(dismiss)
           {{ scanning ? '识别中…' : '绑定设备' }}
         </button>
       </form>
-      <section v-if="credentials" class="mqtt-panel credential" role="status">
-        <BindingCard :value="credentials" />
-        <button type="button" @click="dismiss">已保存，隐藏转让码</button>
+      <section v-if="credentials" class="mqtt-panel credential">
+        <BindingCard :value="credentials">
+          <button type="button" @click="dismiss">已保存，隐藏转让码</button>
+        </BindingCard>
       </section>
       <FactoryPanel v-if="access?.factory && !loadError" />
     </template>
@@ -304,9 +329,6 @@ onDeactivated(dismiss)
         </p>
         <template v-else-if="view === 'control' && device.productionStatus === 'ready'">
           <p>ESP-01S 继电器 · 输出状态由设备上报，不代表实际供电状态。</p>
-          <p v-if="commandErrors.has(device.deviceId)" role="alert" class="danger">
-            {{ commandErrors.get(device.deviceId) }}
-          </p>
           <div class="output row">
             <strong role="status"
               >{{ device.fresh && !loadError ? '输出' : '上次输出' }} ·
@@ -340,6 +362,25 @@ onDeactivated(dismiss)
               </button>
             </div>
           </div>
+          <p v-if="commandErrors.has(device.deviceId)" role="alert" class="danger">
+            {{ commandErrors.get(device.deviceId) }}
+          </p>
+          <p v-if="sending.has(device.deviceId)" role="status" class="latest">正在提交并核对指令…</p>
+          <p v-else role="status" class="latest" :class="device.commands[0]?.status">
+            <span v-if="commandErrors.has(device.deviceId)">最近记录：</span>
+            <span
+              v-if="
+                device.commands[0]?.action === 'get' &&
+                device.commands[1]?.action === 'set' &&
+                device.commands[1].status === 'unknown'
+              "
+              class="danger"
+            >
+              {{ receipt(device.commands[1]) }} ·
+            </span>
+            {{ device.commands.length ? receipt(device.commands[0]) : '暂无操作记录' }}
+            <span v-if="device.commands[0]?.status === 'unknown'">，请查询最新状态，未自动重发。</span>
+          </p>
           <p v-if="!loadError && !device.online">
             {{ device.state ? '等待设备重新连接。' : '已绑定，等待设备上线。' }}
           </p>
@@ -362,19 +403,6 @@ onDeactivated(dismiss)
               <dd>{{ device.reportedAt ? new Date(device.reportedAt).toLocaleString() : '—' }}</dd>
             </div>
           </dl>
-          <p role="status" class="latest">
-            <span
-              v-if="
-                device.commands[0]?.action === 'get' &&
-                device.commands[1]?.action === 'set' &&
-                device.commands[1].status === 'unknown'
-              "
-              class="danger"
-            >
-              {{ receipt(device.commands[1]) }} ·
-            </span>
-            {{ device.commands.length ? receipt(device.commands[0]) : '暂无操作记录' }}
-          </p>
           <details v-if="device.commands.length">
             <summary>操作记录（最近 {{ device.commands.length }} 条）</summary>
             <ol>
@@ -387,7 +415,7 @@ onDeactivated(dismiss)
         </template>
         <template v-else-if="view === 'manage'">
           <p>固件版本：{{ device.firmware || '等待首次上报' }}</p>
-          <div class="row">
+          <div class="row manage-actions">
             <button
               type="button"
               :disabled="disabled || !!credentials"
@@ -448,10 +476,10 @@ onDeactivated(dismiss)
         </template>
         <p v-if="loadError" role="alert">{{ loadError }}</p>
         <div class="row">
-          <button type="button" autofocus @click="dismiss">取消</button>
+          <button type="button" autofocus @click="dialog?.close()">取消</button>
           <button
             :class="selection.action === 'rename' ? 'primary' : 'danger'"
-            :disabled="disabled"
+            :disabled="disabled || (selection.action === 'rename' && !newName.trim())"
           >
             确认{{ titles[selection.action] }}
           </button>
@@ -493,6 +521,23 @@ li {
 .relay-header h1 {
   font-size: 22px;
   margin: 4px 0;
+}
+.refresh-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.refresh-list svg {
+  width: 1em;
+  height: 1em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-list[aria-busy='true'] svg {
+    animation: refreshing 0.9s linear infinite;
+  }
+  @keyframes refreshing {
+    to { transform: rotate(360deg); }
+  }
 }
 .active {
   font-weight: 650;
@@ -547,8 +592,17 @@ dd {
   font-variant-numeric: tabular-nums;
 }
 .latest {
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border);
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--color-border);
+}
+.latest.success, .latest.pending {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.latest.failed, .latest.unknown {
+  border-color: currentColor;
+  color: var(--color-state-danger-fg);
+  background: var(--color-state-danger-bg);
 }
 summary {
   cursor: pointer;
@@ -557,6 +611,7 @@ summary {
 }
 .relay-debug {
   margin-bottom: 16px;
+  overflow-wrap: anywhere;
 }
 ol {
   padding: 0;
@@ -616,6 +671,9 @@ p.danger {
 dialog {
   margin: auto;
   width: min(400px, 90%);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--color-text);
 }
 dialog::backdrop {
@@ -624,14 +682,39 @@ dialog::backdrop {
 dialog .row {
   justify-content: flex-end;
 }
-@container mqtt-workspace (max-width: 480px) {
+@media (pointer: coarse), (max-width: 1024px) {
+  code, time, dt { font-size: 14px; }
+  input, button, summary, dialog label.row, dialog a, :deep(.factory :is(button, input, summary)) {
+    min-height: var(--touch-target);
+  }
+  input:not([type='checkbox']), :deep(.factory input) {
+    font-size: 16px;
+    scroll-margin-block: 12px;
+  }
+  summary, :deep(.factory summary) { padding-block: 12px; }
+}
+@container mqtt-workspace (max-width: 600px) {
+  .relays, .relay, .relay-grid, .add-device { gap: 10px; }
   .relay,
   .add-device,
-  .credential {
-    padding: 14px;
+  .credential,
+  dialog {
+    padding: 12px;
   }
+  .relay-header .row, .output .row { width: 100%; }
+  .relay-header .row { justify-content: space-between; }
+  .output { padding: 10px; }
+  .output button, .manage-actions button, dialog button { flex: 1 1 6rem; }
+  dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .add-device, dialog form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .add-device button { width: 100%; }
   .add-device label {
     max-width: none;
   }
+  .add-device input { max-width: 100%; }
+  :deep(.factory code) { user-select: all; }
 }
 </style>

@@ -8,7 +8,7 @@ import { fileIcon, fileKindLabel, formatFileMode, formatFileSize, permissionDesc
 
 const props = defineProps<{ path: string; entry?: FileEntryDto; connectionId?: string }>()
 const store = useDesktopStore()
-const entry = ref<FileEntryDto | null>(null)
+const details = ref<FileEntryDto | null>(null)
 const error = ref('')
 const loading = ref(true)
 function notifyError(message: string) {
@@ -21,32 +21,32 @@ const context = captureDesktopRequestContext()
 const configurationIdentity = store.configurationIdentity
 const ownsConnection = computed(() => store.configurationIdentity === configurationIdentity && store.desktopId === desktopId && store.activeConnection?.connectionId === connectionId && isDesktopRequestContextCurrent(context))
 let disposed = false
-const rows = computed(() => entry.value ? [
-  { label: '类型', value: fileKindLabel(entry.value.kind) + (entry.value.brokenLink ? '（损坏链接）' : '') },
-  { label: '大小', value: entry.value.kind === 'directory' ? '文件夹' : `${formatFileSize(entry.value.size, entry.value.kind)}${entry.value.size !== null ? `（${entry.value.size} 字节）` : ''}` },
-  { label: '修改时间', value: entry.value.mtime === null ? '未知' : new Date(entry.value.mtime).toLocaleString() }
+const rows = computed(() => details.value ? [
+  { label: '类型', value: fileKindLabel(details.value.kind) + (details.value.brokenLink ? '（损坏链接）' : '') },
+  { label: '大小', value: details.value.kind === 'directory' ? '文件夹' : `${formatFileSize(details.value.size, details.value.kind)}${details.value.size !== null ? `（${details.value.size} 字节）` : ''}` },
+  { label: '修改时间', value: details.value.mtime === null ? '未知' : new Date(details.value.mtime).toLocaleString() }
 ] : [])
 onMounted(async () => {
   if (!desktopId || !connectionId || !store.isConnected || !ownsConnection.value) { notifyError('连接不可用，无法读取属性'); loading.value = false; return }
   try {
     const current = await statRemotePath(desktopId, connectionId, props.path, context)
-    if (!disposed && ownsConnection.value && store.isConnected && isDesktopRequestContextCurrent(context)) entry.value = current
+    if (!disposed && ownsConnection.value && store.isConnected && isDesktopRequestContextCurrent(context)) details.value = current
   } catch (err) { if (!disposed && ownsConnection.value) notifyError(err instanceof Error ? err.message : '无法读取属性') }
   finally { if (!disposed) loading.value = false }
 })
-watch(ownsConnection, owns => { if (!owns) { entry.value = null; notifyError('连接已变化，请从当前文件重新打开属性'); loading.value = false } })
+watch(ownsConnection, owns => { if (!owns) { details.value = null; notifyError('连接已变化，请从当前文件重新打开属性'); loading.value = false } })
 onBeforeUnmount(() => { disposed = true })
 </script>
 
 <template>
   <div class="properties-app">
     <p v-if="loading" role="status">正在读取属性…</p>
-    <p v-else-if="!entry" role="status">{{ error || '无法读取属性' }}</p>
-    <template v-if="entry">
-      <header class="property-heading"><DesktopIcon :name="fileIcon(entry)" :size="32" /><strong>{{ entry.name }}</strong></header>
+    <p v-else-if="!details" role="status">{{ error || '无法读取属性' }}</p>
+    <template v-if="details">
+      <header class="property-heading"><DesktopIcon :name="fileIcon(details)" :size="32" /><strong>{{ details.name }}</strong></header>
       <section aria-label="基本信息"><h3>基本信息</h3><dl><template v-for="row in rows" :key="row.label"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template></dl></section>
-      <section aria-label="位置"><h3>位置</h3><dl><dt>路径</dt><dd class="property-path">{{ entry.path }}</dd><template v-if="entry.linkTarget"><dt>链接目标</dt><dd class="property-path">{{ entry.linkTarget }}</dd></template></dl></section>
-      <section aria-label="权限"><h3>权限</h3><dl><dt>权限位</dt><dd><code>{{ formatFileMode(entry.mode, entry.kind) }}</code></dd><dt>所有者 UID</dt><dd>{{ entry.uid ?? '未知' }}</dd><dt>所属组 GID</dt><dd>{{ entry.gid ?? '未知' }}</dd></dl><p class="permission-note">{{ permissionDescription(entry.mode) }}</p></section>
+      <section aria-label="位置"><h3>位置</h3><dl><dt>路径</dt><dd class="property-path">{{ details.path }}</dd><template v-if="details.linkTarget"><dt>链接目标</dt><dd class="property-path">{{ details.linkTarget }}</dd></template></dl></section>
+      <section aria-label="权限"><h3>权限</h3><dl><dt>权限位</dt><dd><code>{{ formatFileMode(details.mode, details.kind) }}</code></dd><dt>所有者 UID</dt><dd>{{ details.uid ?? '未知' }}</dd><dt>所属组 GID</dt><dd>{{ details.gid ?? '未知' }}</dd></dl><p class="permission-note">{{ permissionDescription(details.mode) }}</p></section>
     </template>
   </div>
 </template>

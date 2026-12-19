@@ -19,6 +19,8 @@ import {
 defineOptions({ name: 'SearchView' })
 const keyword = defineModel<string>({ default: '' })
 const input = ref<HTMLInputElement>()
+const emit = defineEmits<{ requestFocus: [] }>()
+defineExpose({ focus: () => input.value?.focus() })
 let autoFocused = false
 const groups = ['综合搜索', '视频平台', '开发工具'] as const
 const storageKey = 'chery-search-engine'
@@ -63,6 +65,7 @@ function focusSearch(event: KeyboardEvent) {
     event.isComposing ||
     event.keyCode === 229 ||
     document.querySelector('dialog[open]') ||
+    document.querySelector('.el-overlay-dialog[aria-modal="true"]')?.getClientRects().length ||
     input.value?.closest('[inert]')
   )
     return
@@ -73,8 +76,11 @@ function focusSearch(event: KeyboardEvent) {
     !event.shiftKey
   ) {
     event.preventDefault()
-    input.value?.focus()
-    input.value?.select()
+    emit('requestFocus')
+    void nextTick(() => {
+      input.value?.focus()
+      input.value?.select()
+    })
   }
 }
 function clear() {
@@ -82,6 +88,7 @@ function clear() {
   input.value?.focus()
 }
 function clearWithEscape(event: KeyboardEvent) {
+  if (!keyword.value) return
   if (event.isComposing || event.keyCode === 229) return
   event.preventDefault()
   event.stopPropagation()
@@ -92,7 +99,7 @@ onMounted(() => {
   void nextTick(() => {
     if (autoFocused) return
     autoFocused = true
-    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches || !input.value?.getClientRects().length) return
     if (document.querySelector('dialog[open]') || input.value?.closest('[inert]')) return
     if (document.activeElement && document.activeElement !== document.body) return
     input.value?.focus({ preventScroll: true })
@@ -304,6 +311,16 @@ button svg {
     padding: 0 8px;
   }
 }
+@media (max-width: 1024px), (pointer: coarse) {
+  .shortcut { display: none; }
+  .engine-picker { flex-basis: 84px; }
+  .engine-select :deep(.el-select__wrapper) { font-size: 14px; }
+  .header-search, .header-search button, input, .engine-select :deep(.el-select__wrapper) {
+    min-height: var(--touch-target);
+  }
+  .header-search button { min-width: var(--touch-target); justify-content: center; }
+  input { font-size: 16px; }
+}
 </style>
 
 <!-- The dropdown is teleported to body, so scope its styles with a dedicated class. -->
@@ -336,6 +353,14 @@ button svg {
   color: var(--color-text);
   font-size: 12px;
   line-height: 36px;
+}
+@media (max-width: 1024px), (pointer: coarse) {
+  .search-engine-menu .el-select-group__title { font-size: 14px; }
+  .search-engine-menu .el-select-dropdown__item {
+    height: var(--touch-target);
+    line-height: var(--touch-target);
+    font-size: 16px;
+  }
 }
 .search-engine-menu .el-select-dropdown__item.is-hovering {
   background: var(--color-background-soft);

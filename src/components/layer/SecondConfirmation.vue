@@ -47,9 +47,9 @@ function setState(state: boolean | MouseEvent = true) {
 </script>
 
 <template>
-  <el-dialog v-model="dialogState" :title="props.title" width="480" append-to-body draggable>
+  <el-dialog v-model="dialogState" :title="props.title" width="min(480px, calc(100% - 24px))" append-to-body draggable>
     <div class="flex flex-row">
-      <span>{{ props.content }}</span>
+      <span class="confirmation-content">{{ props.content }}</span>
     </div>
     <template #footer>
       <span class="dialog-footer">
@@ -61,4 +61,19 @@ function setState(state: boolean | MouseEvent = true) {
   <slot :next="setState" />
 </template>
 
-<style lang="less" scoped></style>
+<style scoped>
+.confirmation-content {
+  overflow-wrap: anywhere;
+}
+.dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
+}
+@media (pointer: coarse) {
+  .dialog-footer button {
+    min-height: var(--touch-target);
+  }
+}
+</style>

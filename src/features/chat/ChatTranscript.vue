@@ -103,9 +103,12 @@ async function selectPath(leafId: string, anchorId: string) {
   }
 }
 watch(
-  () => props.locked,
-  (locked) => {
-    if (locked) drawer.value?.close()
+  [() => props.locked, () => props.narrow, () => props.conversationId],
+  ([locked, narrow, id], [, , previousId]) => {
+    if (locked || !narrow || id !== previousId) {
+      drawer.value?.close()
+      drawerOpen.value = false
+    }
   }
 )
 watch(
@@ -298,7 +301,7 @@ watch(
           <strong>对话路径</strong
           ><button type="button" autofocus @click="drawer?.close()">关闭</button>
         </header>
-        <ChatBranchTree :turns="turns" :path="path" :locked="locked" @select="selectPath" />
+        <ChatBranchTree v-if="drawerOpen" in-drawer :turns="turns" :path="path" :locked="locked" @select="selectPath" />
       </dialog>
     </div>
   </div>
@@ -306,6 +309,7 @@ watch(
 
 <style scoped>
 .chat-transcript {
+  container: transcript / size;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -371,6 +375,9 @@ button:focus-visible {
   grid-column: 1;
   padding: 0 14px 12px;
   min-width: 0;
+  max-height: max(56px, 75cqh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .transcript-actions {
   display: flex;
@@ -397,6 +404,7 @@ button:focus-visible {
   max-height: 100dvh;
   height: 100dvh;
   padding: 12px;
+  padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -479,5 +487,29 @@ button:focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+@container transcript (max-width: 700px) {
+  .chat-path { padding: 8px 6px; }
+  .chat-input-area { padding: 0 6px 4px; }
+  .chat-message { max-inline-size: 100%; padding-inline: 8px; }
+  .chat-turn { grid-template-columns: minmax(0, 1fr); }
+}
+@container transcript (max-height: 420px) {
+  .chat-input-area {
+    display: flex;
+    flex-direction: column;
+    max-height: max(56px, 65cqh);
+  }
+  .chat-input-area > :deep(.composer) { flex: none; }
+  .transcript-actions { order: 1; margin-block: 4px 0; }
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .question-toolbar, .chat-turn :deep(.message-copy) { font-size: 14px; }
+  button, .chat-turn :deep(button) { min-height: var(--touch-target); }
+  .chat-turn :deep(.message-copy button) { width: var(--touch-target); }
+  .chat-answer:has(.message-copy) {
+    min-inline-size: calc(2 * var(--touch-target) + 16px);
+    padding-block-start: calc(var(--touch-target) + 6px);
+  }
 }
 </style>

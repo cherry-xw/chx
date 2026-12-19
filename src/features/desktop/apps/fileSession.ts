@@ -95,8 +95,7 @@ export class FileSession {
     }
     const revision = (this.revisions.get(key) || 0) + 1
     this.revisions.set(key, revision)
-    let request: Promise<DirectorySnapshot> | undefined
-    request = (async () => {
+    const load = async (): Promise<DirectorySnapshot> => {
       const entries: FileEntryDto[] = []
       const cursors = new Set<string>()
       let cursor: string | undefined
@@ -131,7 +130,8 @@ export class FileSession {
         throw new Error('目录快照已更新，请重试')
       }
       return snapshot
-    })().finally(() => { if (this.pending.get(key) === request) this.pending.delete(key) })
+    }
+    const request = load().finally(() => { if (this.pending.get(key) === request) this.pending.delete(key) })
     this.pending.set(key, request)
     return request
   }

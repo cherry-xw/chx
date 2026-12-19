@@ -754,6 +754,9 @@
   background: var(--color-background-soft);
   transform-origin: center top;
 }
+.mqtt-workspace .back-to-messages {
+  display: none;
+}
 .mqtt-workspace .detail-heading {
   display: flex;
   align-items: center;
@@ -990,7 +993,60 @@
 }
 @container mqtt-workspace (max-width: 1000px) {
   .mqtt-workspace .workspace-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mqtt-workspace [data-section='connection'] > .data-column,
+  .mqtt-workspace [data-section='subscriptions'] .monitor-panel,
+  .mqtt-workspace [data-section='messages'] .subscriptions-panel,
+  .mqtt-workspace .workspace-grid:not([data-section='connection']) > .connection-column {
+    display: none;
+  }
+  .mqtt-workspace .monitor-panel.has-selection > :is(.monitor-toolbar, .monitor-table-heading, .message-list, .monitor-footer),
+  .mqtt-workspace .message-detail .collapse-detail {
+    display: none;
+  }
+  .mqtt-workspace .back-to-messages {
+    display: block;
+    min-height: var(--touch-target);
+  }
+  .mqtt-workspace .message-detail {
+    padding: 0 12px 12px;
+  }
+  .mqtt-workspace .message-detail pre {
+    max-height: 52dvh;
+    font-size: 14px;
+  }
+  .mqtt-workspace .detail-heading :is(code, .eyebrow) {
+    font-size: 12px;
+    letter-spacing: normal;
+  }
+  .mqtt-workspace .detail-heading > div:last-child {
+    flex-wrap: wrap;
+  }
+  .mqtt-workspace .workspace-header {
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .mqtt-workspace .workspace-header h1 {
+    margin: 0 0 4px;
+    font-size: 19px;
+  }
+  .mqtt-workspace :is(.workspace-kicker, .metric-icon, .metric-index, .metric:first-child) {
+    display: none;
+  }
+  .mqtt-workspace .workspace-metrics {
+    margin-bottom: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mqtt-workspace .metric:nth-child(2) {
+    border-left: 0;
+  }
+  .mqtt-workspace .metric {
+    padding: 8px;
+    overflow-wrap: anywhere;
+  }
+  .mqtt-workspace .metric :is(strong, .duration-value) {
+    font-size: 14px;
   }
   .mqtt-workspace .connection-form {
     display: grid;
@@ -1012,45 +1068,23 @@
   .mqtt-workspace .connect-action {
     grid-column: 1 / -1;
   }
-  .mqtt-workspace .workspace-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .mqtt-workspace .metric:nth-child(3) {
-    border-left: 0;
-  }
-  .mqtt-workspace .metric:nth-child(n + 3) {
-    border-top: 1px solid var(--color-border);
-  }
 }
 @container mqtt-workspace (max-width: 600px) {
   .mqtt-workspace .workspace-header {
     align-items: stretch;
     flex-direction: column;
-    gap: 18px;
-    margin-bottom: 16px;
+    gap: 8px;
   }
   .mqtt-workspace .connection-status {
     padding: 10px 14px;
   }
-  .mqtt-workspace .version-label {
-    font-size: 8px;
-  }
   .mqtt-workspace .workspace-header p {
     font-size: 12px;
-  }
-  .mqtt-workspace .metric strong {
-    font-size: 18px;
   }
   .mqtt-workspace .metric strong small {
     display: block;
     margin-left: 0;
     margin-top: 3px;
-  }
-  .mqtt-workspace .metric:first-child strong {
-    font-size: 15px;
-  }
-  .mqtt-workspace .metric .duration-value {
-    font-size: 14px;
   }
   .mqtt-workspace .connection-form {
     display: flex;
@@ -1059,7 +1093,8 @@
     display: flex;
   }
   .mqtt-workspace .panel-heading {
-    padding: 16px 14px;
+    padding: 10px 14px;
+    flex-wrap: wrap;
   }
   .mqtt-workspace .panel-heading > .quiet-label {
     font-size: 9px;
@@ -1081,10 +1116,21 @@
     flex: 1;
   }
   .mqtt-workspace .subscription-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 7px;
   }
+  .mqtt-workspace .subscription-row code {
+    grid-column: 2 / 4;
+    font-size: 14px;
+  }
+  .mqtt-workspace .subscription-row .qos-label { grid-column: 2; }
+  .mqtt-workspace .subscription-row .el-button {
+    grid-column: 4;
+    grid-row: 1 / 3;
+  }
   .mqtt-workspace .subscription-row .quiet-label {
-    display: none;
+    font-size: 12px;
   }
   .mqtt-workspace .monitor-toolbar {
     flex-wrap: wrap;
@@ -1102,7 +1148,7 @@
     padding-inline: 14px;
   }
   .mqtt-workspace .message-row time {
-    font-size: 9px;
+    font-size: 11px;
   }
   .mqtt-workspace .monitor-empty {
     padding-inline: 16px;
@@ -1126,8 +1172,21 @@
   .mqtt-workspace .workspace-footer > span:last-child {
     display: none;
   }
-  .mqtt-workspace .el-button {
-    min-height: 36px;
+  .mqtt-workspace .message-list { height: clamp(220px, 46dvh, 480px); }
+  .mqtt-workspace .message-summary strong { font-size: 13px; }
+}
+@media (pointer: coarse), (max-width: 800px) {
+  .mqtt-workspace :is(.el-input__wrapper, .el-select__wrapper, .el-button, .el-switch, .credentials-toggle, .text-action, .workspace-views button) {
+    min-height: var(--touch-target);
+  }
+  .mqtt-workspace .el-button { min-width: var(--touch-target); }
+  .mqtt-workspace .field .el-input__inner,
+  .mqtt-workspace .el-input__inner,
+  .mqtt-workspace .el-select__input { font-size: 16px; }
+  .mqtt-device-menu .el-select-dropdown__item {
+    height: var(--touch-target);
+    line-height: var(--touch-target);
+    max-width: calc(100vw - 28px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1200,6 +1259,23 @@
   font-size: 11px;
   color: var(--color-text-muted);
   margin-left: 10px;
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+  .mqtt-workspace,
+  .mqtt-workspace :is(h2, .field label, .connection-status strong, .connect-action,
+    .credentials-toggle, .message-summary strong, .monitor-actions .el-button,
+    .detail-heading .el-button, .device-identity strong, .subscription-row code) {
+    font-size: 16px;
+  }
+  .mqtt-workspace :is(.workspace-header p, .connection-status > div > span,
+    .metric-label, .field label span, .field-hint, .field-error, .device-identity div > span,
+    .connection-footnote, .subscription-empty, .subscription-row .quiet-label,
+    .message-row time, .message-summary > span, .monitor-empty p, .detail-heading code,
+    .message-detail pre, .monitor-footer, .workspace-footer, .session-error, .qos-label),
+  .mqtt-device-menu .option-note {
+    font-size: 14px;
+  }
 }
 
 /* Allocate extra width to independent tasks rather than stretching form controls. */

@@ -98,7 +98,7 @@ function dropFiles(event: DragEvent) {
 
 function removeImage(key: string) {
   emit('removeImage', key)
-  input.value?.focus()
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) input.value?.focus()
 }
 </script>
 
@@ -125,7 +125,7 @@ function removeImage(key: string) {
             <Close aria-hidden="true" />
           </button>
         </div>
-        <span v-if="image.error">{{ image.error }}</span>
+        <span v-if="image.error" role="alert">{{ image.error }}</span>
         <button v-if="image.state === 'failed'" type="button" :disabled="locked" :aria-label="`重试上传：${image.name}`" @click="emit('retryImage', image.key)">重试</button>
       </li>
     </ul>
@@ -149,6 +149,7 @@ function removeImage(key: string) {
         <ElSelect
           v-if="models.length"
           class="model-select"
+          popper-class="chat-options-menu"
           size="default"
           aria-label="模型"
           placeholder="选择模型"
@@ -166,6 +167,7 @@ function removeImage(key: string) {
         <ElSelect
           v-if="selectedModel?.thinking.length"
           class="thinking-select"
+          popper-class="chat-options-menu"
           size="default"
           aria-label="思考档位"
           placeholder="思考档位"
@@ -223,6 +225,7 @@ function removeImage(key: string) {
 <style scoped>
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   padding: 10px;
@@ -397,4 +400,55 @@ button:enabled {
   display: none;
 }
 .composer-feedback:has(> .visually-hidden) { display: contents; }
+@container transcript (max-width: 880px) or (max-height: 420px) {
+  .composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 5px;
+    gap: 5px;
+  }
+  .composer-toolbar { display: contents; }
+  textarea, .composer-action {
+    grid-row: 1;
+    min-height: var(--touch-target);
+  }
+  textarea {
+    grid-column: 1;
+    resize: none;
+    font-size: 16px;
+    max-height: clamp(var(--touch-target), 20cqh, 8rem);
+  }
+  .composer-action {
+    grid-column: 2;
+    min-inline-size: 3.25rem;
+    align-self: end;
+  }
+  .composer-options, .composer-feedback, .draft-images { grid-column: 1 / -1; }
+  .composer-options {
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    gap: 6px;
+    padding: 2px;
+  }
+  .composer-options > * { flex: none; white-space: nowrap; }
+  .model-select { width: min(12rem, 60cqw); }
+  .thinking-select { width: 7rem; }
+  .draft-images { max-height: 9rem; }
+  .composer-feedback { overflow-wrap: anywhere; }
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .composer-options, textarea { font-size: 16px; }
+  .draft-images li { font-size: 14px; }
+  .composer button, .composer-options :deep(.el-select__wrapper) {
+    min-height: var(--touch-target);
+  }
+  .draft-thumbnail .remove-image { width: var(--touch-target); opacity: 1; inset: 0 0 auto auto; }
+  .draft-thumbnail { padding-inline-end: var(--touch-target); }
+  .draft-images li { flex-basis: 128px; }
+  .upload-progress { inset-inline-end: var(--touch-target); }
+  :global(.chat-options-menu .el-select-dropdown__item) {
+    height: var(--touch-target);
+    line-height: var(--touch-target);
+    max-width: calc(100vw - 24px);
+  }
+}
 </style>

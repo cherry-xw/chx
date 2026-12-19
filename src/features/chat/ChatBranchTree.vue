@@ -8,14 +8,13 @@ const props = defineProps<{
   turns: readonly ChatTurn[]
   path: readonly ChatTurn[]
   locked: boolean
+  inDrawer?: boolean
 }>()
 const emit = defineEmits<{ select: [leafId: string, anchorId: string] }>()
 const selected = computed(() => props.path.at(-1)?.id)
 const pathIds = computed(() => new Set(props.path.map((turn) => turn.id)))
 const preview = shallowRef<{ id: string; anchor: HTMLElement }>()
 let closeTimer: ReturnType<typeof setTimeout> | undefined
-const columnWidth = 34
-const rowHeight = 38
 
 interface BranchNode {
   turn: ChatTurn
@@ -26,6 +25,8 @@ interface BranchNode {
 }
 
 const graph = computed(() => {
+  const columnWidth = props.inDrawer ? 48 : 34
+  const rowHeight = props.inDrawer ? 48 : 38
   const children = new Map<string | null, ChatTurn[]>()
   for (const turn of props.turns) {
     const siblings = children.get(turn.parentId) ?? []
@@ -77,7 +78,8 @@ const graph = computed(() => {
     height: levels * rowHeight
   }
 })
-const previewTurn = computed(() => graph.value.nodes.get(preview.value?.id ?? '')?.turn)
+const previewNode = computed(() => graph.value.nodes.get(preview.value?.id ?? ''))
+const previewTurn = computed(() => previewNode.value?.turn)
 const tokenFormat = new Intl.NumberFormat('zh-CN')
 const percentFormat = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 })
 const previewEstimate = computed(() => {
@@ -102,26 +104,33 @@ function closePreview() {
 }
 
 function showPreview(event: PointerEvent | FocusEvent, id: string) {
-  if ('pointerType' in event && event.pointerType === 'touch') return
+  if (props.inDrawer || props.locked || ('pointerType' in event && event.pointerType === 'touch')) return
   keepPreview()
   preview.value = { id, anchor: event.currentTarget as HTMLElement }
 }
 
 function dismissPreview(event?: PointerEvent) {
+  if (props.inDrawer) return
   if (event && (event.currentTarget as HTMLElement).matches(':focus-visible')) return
   keepPreview()
   closeTimer = setTimeout(closePreview, 200)
 }
 
 function dismissOnEscape(event: KeyboardEvent) {
-  if (!preview.value) return
+  if (props.inDrawer || !preview.value) return
   event.preventDefault()
   event.stopPropagation()
   closePreview()
 }
 
-watch(() => props.turns[0]?.id, closePreview)
+watch([() => props.turns[0]?.id, () => props.locked], closePreview)
 onScopeDispose(keepPreview)
+
+function activate(node: BranchNode, event: MouseEvent) {
+  if (props.locked) return
+  if (!props.inDrawer) return select(node)
+  preview.value = { id: node.turn.id, anchor: event.currentTarget as HTMLElement }
+}
 
 function select(node: BranchNode) {
   closePreview()
@@ -134,7 +143,7 @@ function select(node: BranchNode) {
 </script>
 
 <template>
-  <nav class="branch-panel" aria-label="对话分支" @keydown.esc="dismissOnEscape">
+  <nav class="branch-panel" :class="{ 'drawer-tree': inDrawer }" aria-label="对话分支" @keydown.esc="dismissOnEscape">
     <div class="branch-scroll">
       <div
         class="branch-diagram"
@@ -161,7 +170,8 @@ function select(node: BranchNode) {
               :aria-label="node.turn.question || '图片消息'"
               :aria-current="selected === node.turn.id ? 'true' : undefined"
               :aria-disabled="locked ? 'true' : undefined"
-              @click="select(node)"
+              :aria-pressed="inDrawer ? previewTurn?.id === node.turn.id : undefined"
+              @click="activate(node, $event)"
               @pointerenter="showPreview($event, node.turn.id)"
               @pointerleave="dismissPreview($event)"
               @focus="showPreview($event, node.turn.id)"
@@ -173,14 +183,12 @@ function select(node: BranchNode) {
         </ol>
       </div>
     </div>
-    <ElPopover
-      virtual-triggering
-      :virtual-ref="preview?.anchor"
-      :visible="Boolean(previewTurn)"
-      :append-to="preview?.anchor.closest('dialog') ?? 'body'"
-      placement="left"
-      width="min(24rem, calc(100vw - 24px))"
-      popper-class="chat-branch-popover"
+    <component
+      :is="inDrawer ? 'section' : ElPopover"
+      v-bind="inDrawer ? { 'aria-live': 'polite' } : {
+        virtualTriggering: true, virtualRef: preview?.anchor, visible: Boolean(previewTurn),
+        placement: 'left', width: 'min(24rem, calc(100vw - 24px))', popperClass: 'chat-branch-popover'
+      }"
     >
       <div
         v-if="previewTurn"
@@ -197,7 +205,11 @@ function select(node: BranchNode) {
           <div>上下文估算：{{ previewEstimate }}</div>
         </div>
       </div>
-    </ElPopover>
+      <p v-else-if="inDrawer">点选节点预览消息</p>
+      <button v-if="inDrawer && previewNode" class="locate" type="button" :disabled="locked" @click="select(previewNode)">
+        定位消息
+      </button>
+    </component>
   </nav>
 </template>
 
@@ -210,6 +222,32 @@ function select(node: BranchNode) {
 .branch-scroll {
   overflow: auto;
   overscroll-behavior: contain;
+}
+.drawer-tree {
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+}
+.drawer-tree .branch-node {
+  width: var(--touch-target);
+  height: var(--touch-target);
+}
+.drawer-tree .branch-node[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  outline: 2px solid var(--color-accent);
+}
+.drawer-tree section {
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+  font-size: 14px;
+}
+.drawer-tree .branch-preview { max-height: min(14rem, 30dvh); }
+.locate {
+  margin-top: 8px;
+  width: 100%;
+  min-height: var(--touch-target);
+  border-radius: 4px;
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
 }
 .branch-preview {
   max-height: min(16rem, 50dvh);
@@ -230,6 +268,10 @@ function select(node: BranchNode) {
   color: var(--color-text-secondary);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .drawer-tree section, .branch-preview { font-size: 16px; }
+  .branch-metadata { font-size: 14px; }
 }
 :global(.chat-branch-popover[data-popper-reference-hidden='true']) {
   visibility: hidden;

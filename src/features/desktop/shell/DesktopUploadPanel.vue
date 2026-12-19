@@ -285,7 +285,7 @@ function clearAllFailed() {
 
 .upload-panel {
   width: 360px;
-  max-height: calc(100dvh - var(--desktop-bottom, 56px) - 16px);
+  max-height: calc(var(--desktop-viewport-height, 100dvh) - var(--desktop-bottom, 56px) - 16px);
   display: flex;
   flex-direction: column;
   font-size: 12px;

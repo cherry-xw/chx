@@ -608,4 +608,8 @@ const remoteCapability = computed(() => {
     white-space: nowrap;
   }
 }
+@media (pointer:coarse) {
+  .settings-app :is(button, select, input:not([type=checkbox])) { min-height:44px; }
+  .settings-app :is(select,input) { font-size:16px; }
+}
 </style>

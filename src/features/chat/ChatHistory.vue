@@ -284,7 +284,7 @@ button:enabled {
   gap: 2px;
 }
 .history-panel {
-  --history-action-size: 2.5rem;
+  --history-action-size: var(--touch-target);
   container-type: inline-size;
 }
 .history-actions button {
@@ -483,6 +483,13 @@ button:enabled {
 }
 .dialog-actions .dialog-primary.danger {
   border-color: var(--color-state-danger-fg);
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .history-item time, .history-group h2 { font-size: 14px; }
+  .dialog-actions button { font-size: 16px; }
+  .history-item time { padding-inline-end: calc(2 * var(--history-action-size)); }
+  .history-panel button, .dialog-body input { min-block-size: var(--touch-target); }
+  .dialog-body input { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .history-panel button,

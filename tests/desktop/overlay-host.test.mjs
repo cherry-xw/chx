@@ -56,7 +56,7 @@ class ElementNode {
   addEventListener(name, fn) { this.listeners.set(name, fn) }
   removeEventListener(name) { this.listeners.delete(name) }
   getRootNode() { return globalThis.document }
-  get isConnected() { let node = this; while (node.parent) node = node.parent; return node.connected === true }
+  get isConnected() { return this.parent ? this.parent.isConnected ?? this.parent.connected === true : this.connected === true }
   focus() { globalThis.document.activeElement = this }
   contains(node) { return walk(this).includes(node) }
   closest(selector) { return selector.includes('aria-controls') && this.props['aria-controls'] ? this : null }

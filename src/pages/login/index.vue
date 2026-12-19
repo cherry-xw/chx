@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElButton, ElInput, ElMessage } from 'element-plus'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/input/style/css'
@@ -32,6 +32,8 @@ const password = ref('')
 const inviteCode = ref('')
 const loading = ref(false)
 const oidcLoading = ref(false)
+const submitting = computed(() => loading.value || oidcLoading.value)
+const formError = ref('')
 const bootstrapRequired = ref(false)
 
 // 陌生 Pocket ID 首次登录待输入邀请码状态
@@ -60,12 +62,14 @@ function resolveReturnTo(rawFrom?: unknown): string {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
+  formError.value = ''
   if (!username.value.trim() || !password.value) {
-    ElMessage.error('用户名或密码不能为空')
+    formError.value = '用户名或密码不能为空'
     return
   }
   if (isRegister.value && !isBootstrapChery.value && !inviteCode.value.trim()) {
-    ElMessage.error('请输入管理员（chery）生成的邀请码')
+    formError.value = '请输入管理员（chery）生成的邀请码'
     return
   }
   loading.value = true
@@ -95,18 +99,20 @@ async function handleSubmit() {
       const from = resolveReturnTo(route.query.from)
       await router.replace({ path: from })
     } else {
-      ElMessage.error(res.msg || res.which || (isRegister.value ? '注册失败' : '登录失败'))
+      formError.value = res.msg || res.which || (isRegister.value ? '注册失败' : '登录失败')
     }
   } catch {
-    ElMessage.error(isRegister.value ? '注册失败，请稍后重试' : '登录失败，请稍后重试')
+    formError.value = isRegister.value ? '注册失败，请稍后重试' : '登录失败，请稍后重试'
   } finally {
     loading.value = false
   }
 }
 
 async function handleOidcPendingActivate() {
+  if (submitting.value) return
+  formError.value = ''
   if (!inviteCode.value.trim()) {
-    ElMessage.error('请输入管理员（chery）生成的邀请码')
+    formError.value = '请输入管理员（chery）生成的邀请码'
     return
   }
   oidcLoading.value = true
@@ -122,16 +128,17 @@ async function handleOidcPendingActivate() {
       const target = res.data.returnTo || resolveReturnTo(route.query.from)
       await router.replace({ path: target })
     } else {
-      ElMessage.error(res.msg || '邀请码校验失败')
+      formError.value = res.msg || '邀请码校验失败'
     }
   } catch {
-    ElMessage.error('激活失败，请稍后重试')
+    formError.value = '激活失败，请稍后重试'
   } finally {
     oidcLoading.value = false
   }
 }
 
 function cancelOidcPending() {
+  formError.value = ''
   oidcPendingToken.value = ''
   oidcPendingName.value = ''
   inviteCode.value = ''
@@ -142,12 +149,19 @@ function cancelOidcPending() {
 }
 
 function toPocketIdLogin() {
+  if (submitting.value) return
   oidcLoading.value = true
   const from = resolveReturnTo(route.query.from)
   window.location.href = buildPocketIdLoginUrl(from)
 }
 
+function restoreLogin(event: PageTransitionEvent) {
+  if (event.persisted) oidcLoading.value = false
+}
+onBeforeUnmount(() => window.removeEventListener('pageshow', restoreLogin))
+
 function toggleMode() {
+  formError.value = ''
   isRegister.value = !isRegister.value
   if (isRegister.value && bootstrapRequired.value && !username.value) {
     username.value = 'chery'
@@ -155,6 +169,7 @@ function toggleMode() {
 }
 
 onMounted(async () => {
+  window.addEventListener('pageshow', restoreLogin)
   try {
     const cfgRes = await requestPocketIdConfig().sync
     if (cfgRes.status && cfgRes.data) {
@@ -213,24 +228,30 @@ onMounted(async () => {
         </p>
       </div>
 
-      <div class="login-form">
+      <form class="login-form" @submit.prevent="handleOidcPendingActivate">
+        <label for="activation-code">管理员邀请码</label>
         <el-input
+          id="activation-code"
           v-model="inviteCode"
-          placeholder="请输入邀请码（如 CHX-XXXXXXXX）"
-          @keydown.enter="handleOidcPendingActivate"
+          placeholder="例如 CHX-XXXXXXXX"
+          autocapitalize="off"
+          :spellcheck="false"
+          :readonly="submitting"
+          enterkeyhint="go"
         />
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <el-button
           type="primary"
           class="submit-btn"
           :loading="oidcLoading"
-          @click="handleOidcPendingActivate"
+          native-type="submit"
         >
           验证邀请码并完成登录
         </el-button>
-      </div>
+      </form>
 
       <div class="login-footer">
-        <button type="button" class="mode-switch" @click="cancelOidcPending">
+        <button type="button" class="mode-switch" :disabled="submitting" @click="cancelOidcPending">
           返回登录页
         </button>
       </div>
@@ -252,49 +273,60 @@ onMounted(async () => {
         系统尚未创建管理员账号：可先切换到注册创建 <strong>chery</strong> 管理员（免邀请码），登录后在顶栏「管理后台」配置 Pocket ID 与生成邀请码。
       </div>
 
-      <div class="login-form">
+      <form class="login-form" @submit.prevent="handleSubmit">
+        <label for="login-username">用户名</label>
         <el-input
+          id="login-username"
           v-model="username"
-          placeholder="用户名"
           autocomplete="username"
-          @keydown.enter="handleSubmit"
+          autocapitalize="off"
+          :spellcheck="false"
+          :readonly="submitting"
         />
+        <label v-if="isRegister" for="login-name">显示名称（选填）</label>
         <el-input
           v-if="isRegister"
+          id="login-name"
           v-model="displayName"
-          placeholder="显示名称（选填）"
           autocomplete="name"
-          @keydown.enter="handleSubmit"
+          :readonly="submitting"
         />
+        <label for="login-password">密码</label>
         <el-input
+          id="login-password"
           v-model="password"
-          placeholder="密码"
           type="password"
           show-password
-          autocomplete="current-password"
-          @keydown.enter="handleSubmit"
+          :autocomplete="isRegister ? 'new-password' : 'current-password'"
+          :readonly="submitting"
         />
+        <label v-if="isRegister && !isBootstrapChery" for="registration-code">管理员邀请码</label>
         <el-input
           v-if="isRegister && !isBootstrapChery"
+          id="registration-code"
           v-model="inviteCode"
-          placeholder="管理员邀请码（必填，如 CHX-XXXXXXXX）"
-          @keydown.enter="handleSubmit"
+          placeholder="例如 CHX-XXXXXXXX"
+          autocapitalize="off"
+          :spellcheck="false"
+          :readonly="submitting"
+          enterkeyhint="go"
         />
-        <el-button type="primary" class="submit-btn" :loading="loading" @click="handleSubmit">
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <el-button type="primary" class="submit-btn" :loading="loading" :disabled="oidcLoading" native-type="submit">
           {{ isRegister ? (isBootstrapChery ? '初始化 chery 管理员' : '凭邀请码注册并登录') : '账号密码登录' }}
         </el-button>
-      </div>
+      </form>
 
       <div class="divider">
         <span>或</span>
       </div>
 
-      <el-button class="pocket-id-btn" :loading="oidcLoading" @click="toPocketIdLogin">
+      <el-button class="pocket-id-btn" :loading="oidcLoading" :disabled="loading" @click="toPocketIdLogin">
         使用 Pocket ID 登录
       </el-button>
 
       <div class="login-footer">
-        <button type="button" class="mode-switch" @click="toggleMode">
+        <button type="button" class="mode-switch" :disabled="submitting" @click="toggleMode">
           {{ isRegister ? '已有账号？去登录' : '有邀请码？凭邀请码注册账号' }}
         </button>
       </div>
@@ -312,6 +344,8 @@ onMounted(async () => {
 }
 
 .login-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   width: 100%;
   max-width: 360px;
   padding: 28px 24px;
@@ -395,7 +429,46 @@ onMounted(async () => {
   padding: 4px 8px;
 }
 
-.mode-switch:hover {
-  color: var(--color-accent);
+.login-form label {
+  font-size: 13px;
+  margin-bottom: -8px;
+}
+.form-error {
+  padding: 8px;
+  border-radius: 4px;
+  color: var(--color-state-danger-fg);
+  background: var(--color-state-danger-bg);
+  font-size: 13px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mode-switch:hover { color: var(--color-accent); }
+}
+@media (max-width: 600px), (max-height: 500px) {
+  .login-container {
+    min-height: var(--viewport-height);
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  .login-card {
+    padding: 18px 16px;
+    gap: 12px;
+  }
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .login-subtitle, .bootstrap-banner, .divider, .mode-switch, .form-error { font-size: 14px; }
+  .login-form label, .login-card { font-size: 16px; }
+  .login-form :deep(.el-input__inner) {
+    font-size: 16px;
+    scroll-margin-block: 16px;
+  }
+  .login-form :deep(.el-input__wrapper), .login-card button {
+    min-height: var(--touch-target);
+  }
+  .login-card button {
+    height: auto;
+    white-space: normal;
+    line-height: 1.4;
+    font-size: 16px;
+  }
 }
 </style>

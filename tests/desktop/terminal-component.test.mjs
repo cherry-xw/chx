@@ -110,6 +110,18 @@ async function mount(t, width = 800, configure = () => {}) {
 const event = (type, payload = {}) => ({ v: 1, type, connectionId: 'c', terminalId: 't', payload })
 const find = (node, match) => match(node) ? node : node.children?.map(child => find(child, match)).find(Boolean)
 
+test('touch keys send one sequence to the owning terminal only', async t => {
+  const h = await mount(t, 360)
+  const key = label => find(h.root, node => node.tag === 'button' && node.text === label)
+  assert.equal(key('Tab').props.disabled, true)
+  h.resolve({ terminalId: 't', state: 'ready' }); await turn()
+  for (const label of ['Tab', '↑', 'Ctrl+C']) await key(label).props.onClick()
+  assert.deepEqual(h.inputs, [['c', 't', '\t'], ['c', 't', '\x1b[A'], ['c', 't', '\x03']])
+  h.replace()
+  await key('回车').props.onClick()
+  assert.equal(h.inputs.length, 3)
+})
+
 test('terminal path read is explicit, correlates a single reply and does not send from edited input', async (t) => {
   const h = await mount(t, 800, fixture => {
     fixture.withFrame = true

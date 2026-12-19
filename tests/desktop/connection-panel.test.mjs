@@ -26,6 +26,7 @@ const adapter = `data:text/javascript,${encodeURIComponent(`
   };
   export const ElConfigProvider = defineComponent({ setup(_props, { slots }) { return () => h('div', {}, slots.default?.()); } });
   export const ElIcon = ElConfigProvider;
+  export const ElDialog = defineComponent({ props: ['modelValue'], setup(props, { slots }) { return () => props.modelValue ? h('div', {}, slots.default?.()) : null; } });
   export const ElSelect = ElConfigProvider, ElOptionGroup = ElConfigProvider, ElOption = ElConfigProvider;
   export const SlickList = ElConfigProvider, SlickItem = ElConfigProvider;
   export function useNavStore() { return globalThis.__connectionFixture.nav; }
@@ -70,7 +71,7 @@ const setParent = (node, parent) => Object.defineProperty(node, 'parent', { valu
 const renderer = createRenderer({
   createElement: tag => ({ tag, tagName: tag.toUpperCase(), children: [], props: {}, style: {}, addEventListener() {}, getRootNode: () => globalThis.document,
     focus() { globalThis.document.activeElement = this }, select() {}, reportValidity: () => true,
-    closest(selector) { for (let node = this; node; node = node.parent) if (selector === '[inert]' && node.props?.inert === true) return node; return null },
+    closest(selector) { return selector === '[inert]' && this.props.inert === true ? this : this.parent?.closest?.(selector) ?? null },
     querySelectorAll() { return walk(this).filter(node => node.props?.['data-login-id']) },
     get dataset() { return { loginId: this.props['data-login-id'] } }
   }),
@@ -90,7 +91,8 @@ const cloudProfile = { id: 'cloud_one', label: '远程主机', host: '10.2.3.6',
 async function mount(t, { authMode = 'guest', websiteLoggedIn = authMode === 'account', initial = '/desktop', attempt = null, framework = false } = {}) {
   const original = { window: globalThis.window, document: globalThis.document, Document: globalThis.Document }
   globalThis.window = new EventTarget()
-  globalThis.window.matchMedia = () => ({ matches: false })
+  const media = Object.assign(new EventTarget(), { matches: false })
+  globalThis.window.matchMedia = query => query === '(max-width: 1024px), (pointer: coarse) and (hover: none)' ? media : { matches: false }
   globalThis.Document = class { activeElement = null; querySelector() { return null } }
   globalThis.document = new globalThis.Document()
   const fixture = { tokenCleared: [], confirmations: [], saved: [], started: [], submitted: [], decisions: [], removed: [], forgotten: [], aborted: 0, shutdowns: 0, guards: 0, sessionMounts: 0, sessionUnmounts: 0, store: reactive({
@@ -134,6 +136,11 @@ async function mount(t, { authMode = 'guest', websiteLoggedIn = authMode === 'ac
   fixture.user = reactive({ isLoggedIn: websiteLoggedIn })
   fixture.nav = { nav: reactive([]), name2Nav: Object.fromEntries([['entrance', '首页'], ['services', '个人服务'], ['desktop', 'SSH 桌面']].map(([name, label]) => [name, { name, label, secondConfirmation: false }])) }
   globalThis.__connectionFixture = fixture
+  fixture.compact = async matches => { media.matches = matches; media.dispatchEvent(new Event('change')); await turn() }
+  const Header = defineComponent({
+    props: ['compact', 'tabCount'], emits: ['openTabs'],
+    setup(props, { emit }) { return () => h('header', [h(Search), props.compact ? h('button', { onClick: () => emit('openTabs') }, `站内页签 ${props.tabCount}`) : null]) }
+  })
   const Session = defineComponent({ setup() { fixture.sessionMounts++; onBeforeUnmount(() => fixture.sessionUnmounts++); return () => h(Login) } })
   const desktopRoute = { ...mainRoutes.children.find(route => route.name === 'desktop-root'), component: Layout, children: [
     { path: '', name: 'desktop', component: Connections },
@@ -141,9 +148,10 @@ async function mount(t, { authMode = 'guest', websiteLoggedIn = authMode === 'ac
   ] }
   const router = createRouter({ history: createMemoryHistory(), routes: framework ? [
     { path: '/layer', name: 'site-layer', meta: { siteFramework: true }, component: Framework, children: [
-      { path: 'blank', name: 'site-tabs', components: { default: Tabs, nav: { render: () => h('nav', 'Site navigation') }, header: Search }, children: [
+      { path: 'blank', name: 'site-tabs', components: { default: Tabs, nav: { render: () => h('nav', 'Site navigation') }, header: Header }, children: [
         { ...mainRoutes, component: CachedPages, children: [desktopRoute,
           { path: 'entrance', name: 'entrance', component: { render: () => h('p', 'Home') } },
+          { path: 'services/chat', name: 'chat', component: { render: () => h('p', 'Chat') } },
           { path: 'services', name: 'services', component: { render: () => h('p', 'Services') } }
         ] }
       ] }
@@ -829,6 +837,76 @@ test('cards add within the list, edit in place, keep false/drafts visible throug
   await h.update(h.nodes().find(node => node.props?.type === 'search'), '')
   assert.equal(h.nodes().some(node => node.tag === 'dd' && text(node) === `${target.host}:${target.port}`), true)
   assert.equal(h.saved.length, 0)
+})
+
+test('chat fits the visual viewport without overriding zoom or other tabs', async t => {
+  const h = await mount(t, { framework: true, initial: '/main/entrance' })
+  h.nav.name2Nav.chat = { name: 'chat', label: '聊天', secondConfirmation: false }
+  const viewport = Object.assign(new EventTarget(), { height: 660, pageTop: 0, scale: 1 })
+  window.visualViewport = viewport
+  await h.compact(true)
+  await h.router.push({ name: 'chat' }); await turn()
+  const layer = () => h.nodes().find(node => node.props?.id === 'layer').props.style
+  assert.equal(layer().height, '660px')
+  viewport.height = 340
+  viewport.dispatchEvent(new Event('resize')); await turn()
+  assert.equal(layer().height, '340px')
+  viewport.pageTop = 30
+  viewport.dispatchEvent(new Event('scroll')); await turn()
+  assert.equal(layer().top, '30px')
+  viewport.scale = 2
+  viewport.dispatchEvent(new Event('resize')); await turn()
+  assert.equal(layer()?.height, undefined)
+  viewport.scale = 1
+  viewport.dispatchEvent(new Event('resize')); await turn()
+  assert.equal(layer().height, '340px')
+  await h.router.push({ name: 'entrance' }); await turn()
+  viewport.dispatchEvent(new Event('resize')); await turn()
+  assert.equal(layer()?.height, undefined)
+})
+
+test('home and services restore independent scroll positions until the internal tab closes', async t => {
+  const h = await mount(t, { framework: true, initial: '/main/entrance' })
+  await h.compact(true)
+  const content = () => h.nodes().find(node => node.props?.class === 'fill-content')
+  content().scrollTop = 512
+  await h.router.push({ name: 'services' }); await turn()
+  assert.equal(content().scrollTop, 0)
+  content().scrollTop = 128
+  await h.router.push({ name: 'entrance' }); await turn()
+  assert.equal(content().scrollTop, 512)
+  await h.compact(false)
+  await h.router.push({ name: 'services' }); await turn()
+  assert.equal(content().scrollTop, 128)
+  h.button('关闭个人服务').props.onClick({ stopPropagation() {} }); await turn()
+  assert.equal(h.router.currentRoute.value.name, 'entrance')
+  assert.equal(content().scrollTop, 512)
+  await h.router.push({ name: 'services' }); await turn()
+  assert.equal(content().scrollTop, 0)
+})
+
+test('compact internal tabs share order, close guards and cached drafts across breakpoints', async t => {
+  const h = await mount(t, { framework: true })
+  await h.button('编辑 家里的 Ubuntu').props.onClick(); await turn()
+  await h.update(h.input('hostname'), 'draft.invalid')
+  await h.router.push({ name: 'services' }); await turn()
+  await h.compact(true)
+  h.button('站内页签 3').props.onClick(); await turn()
+  assert.equal(Boolean(h.button('关闭首页')), false)
+  h.button('调整顺序').props.onClick(); await turn()
+  h.button('上移个人服务').props.onClick(); await turn()
+  assert.equal(h.button('上移个人服务').props.disabled, true)
+  assert.equal(h.router.currentRoute.value.name, 'services')
+  h.button('完成排序').props.onClick(); await turn()
+  h.button('切换到SSH 桌面').props.onClick(); await turn()
+  assert.equal(h.input('hostname').value, 'draft.invalid')
+  h.button('站内页签 3').props.onClick(); await turn()
+  h.allowLeave = false
+  h.close(); await turn()
+  assert.equal(h.shutdowns, 0)
+  await h.compact(false)
+  assert.deepEqual(h.nodes().filter(node => node.props?.class === 'tab-select-btn').map(text), ['个人服务', 'SSH 桌面'])
+  assert.equal(h.input('hostname').value, 'draft.invalid')
 })
 
 test('actual framework keeps a single desktop tab/cache across site tabs, login mode and return, with hidden search inert', async t => {

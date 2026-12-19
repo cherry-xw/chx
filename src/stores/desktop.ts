@@ -1449,7 +1449,7 @@ export const useDesktopStore = defineStore('desktop', () => {
       ...next
     }
     for (const win of windows.value) {
-      if (viewport.value.width < 768) continue // Narrow presentation must not overwrite desktop geometry.
+      if (viewport.value.width <= 768) continue // Narrow presentation must not overwrite desktop geometry.
       const def = DESKTOP_APP_REGISTRY[win.appId]
       if (win.state === 'snapped-left' || win.state === 'snapped-right') {
         const snapped = snappedWindowRect(win.state === 'snapped-left' ? 'left' : 'right', viewport.value, def)
@@ -1587,12 +1587,13 @@ export const useDesktopStore = defineStore('desktop', () => {
 
   function commitWindowRect(windowId: string) {
     const win = windows.value.find((item) => item.windowId === windowId)
-    if (!win || win.state !== 'normal' || viewport.value.width < 768) return
+    if (!win || win.state !== 'normal' || viewport.value.width <= 768) return
     geometryTemplates[win.appId] = { ...win.rect }
     writeDesktopPreference(geometryKey, geometryTemplates)
   }
 
   function snapWindow(windowId: string, side: 'left' | 'right') {
+    if (viewport.value.width <= 768) return false
     const win = windows.value.find((item) => item.windowId === windowId)
     if (!win) return false
     const rect = snappedWindowRect(side, viewport.value, DESKTOP_APP_REGISTRY[win.appId])
@@ -1627,6 +1628,7 @@ export const useDesktopStore = defineStore('desktop', () => {
   }
 
   function toggleMaximizeWindow(windowId: string) {
+    if (viewport.value.width <= 768) return
     const win = windows.value.find((w) => w.windowId === windowId)
     if (!win) return
     focusWindow(windowId)

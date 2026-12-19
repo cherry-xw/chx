@@ -49,7 +49,6 @@ const drawer = ref<HTMLDialogElement>()
 const drawerOpen = ref(false)
 const narrow = ref(false)
 const historyWidth = ref(15)
-const viewportLimit = ref<number>()
 const selectedTurn = computed(() =>
   conversation.value?.turns.find((turn) => turn.id === selectedId.value)
 )
@@ -78,21 +77,11 @@ const canRetry = computed(
 )
 
 let resize: ResizeObserver | undefined
-let viewport: VisualViewport | null
 function size() {
-  if (!page.value) return
-  const rect = page.value.getBoundingClientRect()
-  narrow.value = rect.width < 800
-  viewportLimit.value =
-    viewport && viewport.scale === 1 && window.innerHeight - viewport.height > 120
-      ? Math.max(180, viewport.offsetTop + viewport.height - Math.max(rect.top, viewport.offsetTop))
-      : undefined
+  if (page.value) narrow.value = page.value.clientWidth < 800
 }
 onMounted(() => {
   focusOnEntry.value = true
-  viewport = window.visualViewport
-  viewport?.addEventListener('resize', size)
-  viewport?.addEventListener('scroll', size)
   if (typeof ResizeObserver !== 'undefined') {
     resize = new ResizeObserver(size)
     if (page.value) resize.observe(page.value)
@@ -112,14 +101,12 @@ watch(
   (ready) => {
     if (!ready) return
     focusOnEntry.value = false
-    ready.focus()
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) ready.focus()
   },
   { flush: 'post' }
 )
 onScopeDispose(() => {
   resize?.disconnect()
-  viewport?.removeEventListener('resize', size)
-  viewport?.removeEventListener('scroll', size)
 })
 watch(sessionId, () => {
   drawer.value?.close()
@@ -128,7 +115,10 @@ watch(sessionId, () => {
 watch(
   () => [locked.value, narrow.value, canOpen.value],
   () => {
-    if (locked.value || !narrow.value || !canOpen.value) drawer.value?.close()
+    if (locked.value || !narrow.value || !canOpen.value) {
+      drawer.value?.close()
+      drawerOpen.value = false
+    }
   }
 )
 
@@ -156,11 +146,7 @@ function choose(id: string) {
     class="chat-page"
     aria-label="聊天"
     :class="{ 'with-history': canOpen, 'chat-narrow': narrow }"
-    :style="{
-      '--history-width': `${historyWidth}%`,
-      minBlockSize: viewportLimit === undefined ? undefined : '0',
-      maxBlockSize: viewportLimit === undefined ? undefined : `${viewportLimit}px`
-    }"
+    :style="{ '--history-width': `${historyWidth}%` }"
   >
     <template v-if="sessionId">
       <aside :key="`history-${sessionId}`" id="chat-history-panel" class="chat-history" aria-label="会话">
@@ -294,8 +280,6 @@ function choose(id: string) {
   grid-template-rows: minmax(0, 1fr);
 }
 .with-history {
-  min-inline-size: 18rem;
-  min-block-size: 24rem;
   grid-template-columns: var(--history-width) 10px minmax(0, 1fr);
 }
 .with-history.chat-narrow {
@@ -311,7 +295,8 @@ function choose(id: string) {
   min-width: 0;
 }
 .chat-narrow .chat-history {
-  padding-inline: 4px;
+  padding: 4px;
+  overflow-y: auto;
   border-inline-end: 1px solid var(--color-border);
 }
 .history-scroll {
@@ -374,5 +359,12 @@ header button:focus-visible {
 }
 .chat-locked {
   padding: 12px;
+}
+.chat-narrow .chat-action, .history-drawer button {
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
+}
+.history-drawer {
+  padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
 }
 </style>

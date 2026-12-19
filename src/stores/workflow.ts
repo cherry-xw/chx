@@ -48,7 +48,11 @@ export const useWorkflowStore = defineStore('workflow', () => {
     }
   }
 
-  const saveWorkflow = async (): Promise<string> => {
+  const saveWorkflow = async (graph?: Pick<Workflow, 'nodes' | 'edges'>): Promise<string> => {
+    if (graph) {
+      nodes.value = graph.nodes
+      edges.value = graph.edges
+    }
     // Create workflow data based on whether we're updating or creating
     let workflowData: Workflow
 
@@ -68,7 +72,7 @@ export const useWorkflowStore = defineStore('workflow', () => {
         createdAt: existingWorkflow?.createdAt || new Date().toISOString(), // Preserve original creation time
         updatedAt: new Date().toISOString()
       }
-      await workflowDB.update(workflowData)
+      await workflowDB.update(JSON.parse(JSON.stringify(workflowData)))
     } else {
       // Create new workflow
       const newId = crypto.randomUUID() // Use crypto API to generate UUID
@@ -84,7 +88,7 @@ export const useWorkflowStore = defineStore('workflow', () => {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       }
-      await workflowDB.create(workflowData)
+      await workflowDB.create(JSON.parse(JSON.stringify(workflowData)))
       currentWorkflowId.value = newId
     }
 

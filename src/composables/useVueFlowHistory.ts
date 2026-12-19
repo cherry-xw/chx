@@ -1,72 +1,28 @@
-// src/composables/useVueFlowHistory.ts
-import { ref, watch, computed } from 'vue'
-import type { Ref } from 'vue'
-import { cloneDeep } from 'lodash'
+import { computed, ref, watch } from 'vue'
+import type { Workflow } from '../types/workflow'
 
-export function useVueFlowHistory(
-  nodes: Ref<any[]>,
-  edges: Ref<any[]>
-) {
-  const history = ref<{ nodes: any[]; edges: any[] }[]>([])
-  const currentIndex = ref<number>(-1)
+type Graph = Pick<Workflow, 'nodes' | 'edges'>
 
-  const canUndo = computed(() => currentIndex.value > 0)
-  const canRedo = computed(() => currentIndex.value < history.value.length - 1)
+export function useVueFlowHistory(read: () => Graph, restore: (graph: Graph) => void) {
+  const snapshot = computed(() => JSON.stringify(read()))
+  const history = ref([snapshot.value])
+  const index = ref(0)
+  const canUndo = computed(() => index.value > 0)
+  const canRedo = computed(() => index.value + 1 < history.value.length)
 
-  // Watch for changes and record history
-  watch(
-    [nodes, edges],
-    () => {
-      // Remove future history if we're not at the end
-      if (currentIndex.value < history.value.length - 1) {
-        history.value.splice(currentIndex.value + 1)
-      }
+  watch(snapshot, (value) => {
+    if (value === history.value[index.value]) return
+    history.value.splice(index.value + 1, Infinity, value)
+    if (history.value.length > 50) history.value.shift()
+    index.value = history.value.length - 1
+  })
 
-      // Add new state to history
-      history.value.push({
-        nodes: cloneDeep(nodes.value),
-        edges: cloneDeep(edges.value)
-      })
-
-      currentIndex.value = history.value.length - 1
-
-      // Limit history size to prevent memory issues
-      if (history.value.length > 50) {
-        history.value.shift()
-        currentIndex.value--
-      }
-    },
-    { deep: true }
-  )
-
-  function undo(): void {
-    if (!canUndo.value) return
-
-    currentIndex.value--
-    const state = history.value[currentIndex.value]
-    nodes.value = cloneDeep(state.nodes)
-    edges.value = cloneDeep(state.edges)
+  function move(step: number) {
+    const next = index.value + step
+    if (next < 0 || next >= history.value.length) return
+    index.value = next
+    restore(JSON.parse(history.value[next]))
   }
 
-  function redo(): void {
-    if (!canRedo.value) return
-
-    currentIndex.value++
-    const state = history.value[currentIndex.value]
-    nodes.value = cloneDeep(state.nodes)
-    edges.value = cloneDeep(state.edges)
-  }
-
-  function clearHistory(): void {
-    history.value = []
-    currentIndex.value = -1
-  }
-
-  return {
-    canUndo,
-    canRedo,
-    undo,
-    redo,
-    clearHistory
-  }
+  return { canUndo, canRedo, undo: () => move(-1), redo: () => move(1), snapshot }
 }

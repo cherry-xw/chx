@@ -114,6 +114,7 @@ const masonryColumns = computed(() => {
   const groupCount = groupedServices.value.length
   if (groupCount <= 1) return groupCount
   if (!groupsWidth.value) return 0
+  if (groupsWidth.value <= 600) return 1
   const gap = 8
   const minColumnWidth = 285
   const maxByWidth = Math.max(1, Math.floor((groupsWidth.value + gap) / (minColumnWidth + gap)))
@@ -768,16 +769,79 @@ footer svg {
     margin-left: 0;
   }
   .service-search {
+    min-width: 0;
     max-width: none;
     flex-basis: 100%;
   }
-}
-@media (pointer: coarse) {
-  .primary-link,
-  .services-login-cta,
-  .alternative-links a,
+  .category-filters {
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
   .category-filters button {
-    min-height: 34px;
+    flex-shrink: 0;
+    font-size: 12px;
+    outline-offset: -2px;
+  }
+  .services-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .service-description,
+  .service-address {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .service-address {
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .service-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+    gap: 6px;
+  }
+  .alternative-links {
+    display: contents;
+  }
+  .service-links a {
+    justify-content: center;
+    font-size: 12px;
+    min-height: 36px;
+  }
+  .alternative-links a {
+    border: 1px solid var(--color-border);
+    border-radius: 2px;
+  }
+}
+@media (max-width: 1024px), (pointer: coarse) {
+  h1 { font-size: 18px; }
+  .services-header > span, .current-host code, .category-filters button span,
+  .results-heading > span, .group-heading > span, .group-heading .group-count,
+  .service-port, .service-address, .service-empty p, footer {
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .results-heading h2, .group-heading h3, .service-card h4, .service-description,
+  .service-empty h3, .service-search input, .category-filters button,
+  .services-login-cta, .service-links a {
+    font-size: 16px;
+  }
+  .service-card h4, .service-description, .service-address {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .service-search button {
+    width: var(--touch-target);
+  }
+  .service-search input,
+  .service-search button,
+  .service-links a,
+  .services-login-cta,
+  .service-empty button,
+  .category-filters button {
+    min-height: var(--touch-target);
   }
 }
 @media (prefers-reduced-motion: reduce) {

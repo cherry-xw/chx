@@ -497,4 +497,8 @@ onBeforeUnmount(() => { stopped = true; refreshGeneration++; cancelScanReads(); 
 .tile-network-actions { justify-content:flex-end; }
 .tile-network-actions > small { margin-right:auto; }
 .tile-network button:focus-visible, .tile-compact-stat:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+@media (pointer:coarse) {
+  .system-controls:not(.is-tile) :is(button,input:not([type=checkbox]),select) { min-height:44px; min-width:44px; }
+  .system-controls:not(.is-tile) :is(input,select) { max-width:100%; font-size:16px; }
+}
 </style>

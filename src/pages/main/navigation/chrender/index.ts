@@ -12,9 +12,6 @@ export default class Chrender {
 
   ctx: CanvasRenderingContext2D
   constructor(canvas: HTMLCanvasElement) {
-    const rect = canvas.getBoundingClientRect()
-    canvas.width = rect.width
-    canvas.height = rect.height
     this.ctx = canvas.getContext('2d') as CanvasRenderingContext2D
   }
 

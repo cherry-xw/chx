@@ -818,6 +818,8 @@ onBeforeUnmount(() => { disposed = true; readGeneration++; closePicker(false); v
 }
 
 .save-picker {
+  overflow:auto;
+  overscroll-behavior:contain;
   width: min(36rem, 94%);
   max-height: 88%;
   display: flex;
@@ -1068,5 +1070,16 @@ onBeforeUnmount(() => { disposed = true; readGeneration++; closePicker(false); v
   text-align: center;
   font-size: 12px;
   color: var(--color-text-muted);
+}
+.save-picker > * { flex-shrink:0; }
+@media (pointer:coarse) {
+  .editor-app :is(button,input,select,.encoding-select) { min-height:44px; min-width:44px; }
+  .editor-app :is(input,select) { font-size:16px; }
+}
+@media (max-width:768px), (max-height:480px) {
+  .editor-toolbar { flex:none; flex-wrap:nowrap; overflow-x:auto; padding:4px; }
+  .toolbar-actions, .toolbar-meta { flex:none; flex-wrap:nowrap; }
+  .save-picker { padding:8px; max-height:96%; }
+  .picker-field { min-width:min(100%,180px); }
 }
 </style>

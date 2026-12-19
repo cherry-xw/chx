@@ -902,17 +902,15 @@ function openTaskbarAppMenu(event: MouseEvent, appId: DesktopAppId) {
 @media (max-width: 600px) {
   .desktop-taskbar {
     gap: 2px;
-    padding-left: 4px;
-    padding-right: 4px;
+    padding-left: max(4px, env(safe-area-inset-left));
+    padding-right: max(4px, env(safe-area-inset-right));
   }
   .taskbar-separator {
     margin: 0 2px;
   }
-  .taskbar-app {
-    width: 40px;
-  }
+  .taskbar-apps { min-width:44px; }
   .taskbar-tray {
-    max-width: 96px;
+    max-width: min(96px, 22vw);
     overflow-x: auto;
   }
   .taskbar-clock {
@@ -922,5 +920,9 @@ function openTaskbarAppMenu(event: MouseEvent, appId: DesktopAppId) {
   .taskbar-clock span {
     display: none;
   }
+}
+@media (pointer:coarse) {
+  .tray-button, .taskbar-window-list button, .show-desktop { min-width:44px; min-height:44px; }
+  .taskbar-apps, .taskbar-tray { touch-action:pan-x; }
 }
 </style>

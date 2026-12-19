@@ -1,4 +1,6 @@
 :root {
+  --touch-target: 44px;
+  --viewport-height: 100vh;
   color-scheme: light;
   --color-background: #fafaf5;
   --color-surface: #ffffff;
@@ -196,8 +198,14 @@ html.dark {
   font-weight: normal;
 }
 
+@supports (height: 100dvh) {
+  :root {
+    --viewport-height: 100dvh;
+  }
+}
+
 body {
-  min-height: 100vh;
+  min-height: var(--viewport-height);
   color: var(--color-text);
   background: var(--color-background);
   line-height: 1.6;

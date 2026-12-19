@@ -208,4 +208,7 @@ async function navigate(event: KeyboardEvent, index: number) {
   min-height: 0;
   overflow: auto;
 }
+@media (pointer:coarse) {
+  .tab-label-btn, .tab-add-btn, .tab-close-btn { min-height:44px; min-width:44px; }
+}
 </style>

@@ -1,7 +1,8 @@
 <!-- 打开的页签管理 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ElIcon } from 'element-plus'
+import { ElDialog, ElIcon } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/icon/style/css'
 import { Close, HomeFilled } from '@element-plus/icons-vue'
 import { navIcons } from './nav-icons'
@@ -16,11 +17,17 @@ import { RouterView, useRoute, useRouter } from 'vue-router'
 import { getTabLifecycle } from './tabLifecycle'
 
 defineOptions({ name: 'TabManageView' })
+defineProps<{ compact: boolean }>()
+const emit = defineEmits<{ tabCount: [count: number] }>()
+const tabsOpen = defineModel<boolean>('tabsOpen', { required: true })
+const editing = ref(false)
+watch(tabsOpen, () => { editing.value = false })
 type Tab = {
   key: string
   label: string
   name: string
   active: boolean
+  scrollTop?: number
   nav: NavTreeSingleNode
 }
 // ---------------------------- config -------------------------------
@@ -50,6 +57,7 @@ const router = useRouter()
 // ---------------------------- data --------------------------------
 const lastActive = ref('')
 const list = ref<Tab[]>([])
+const content = ref<HTMLElement>()
 const closing = ref<string[]>([])
 const closeError = ref('')
 const desktopMode = computed(() => route.meta.desktopMode === true)
@@ -66,6 +74,15 @@ const sortableTabs = computed({
   }
 })
 // --------------------------- methods ------------------------------
+watch(() => list.value.length, count => emit('tabCount', count), { immediate: true })
+function moveTab(index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (index < 1 || target < 1 || target >= list.value.length || closing.value.length) return
+  const tabs = sortableTabs.value
+  const [item] = tabs.splice(index - 1, 1)
+  tabs.splice(target - 1, 0, item)
+  sortableTabs.value = tabs
+}
 async function closeTabHandler(key: string, state: boolean) {
   const closePage = list.value.find(tab => tab.key === key)
   if (!state || !closePage || closePage.name === 'entrance' || closing.value.includes(key)) return
@@ -89,6 +106,7 @@ async function closeTabHandler(key: string, state: boolean) {
   finally { stopReentry(); closing.value = closing.value.filter(item => item !== key) }
 }
 function changeTab(idx: number) {
+  if (!closing.value.length) tabsOpen.value = false
   if (!closing.value.length && !list.value[idx].active) {
     router.push({ name: list.value[idx].name })
     // console.log('changeTab')
@@ -107,6 +125,7 @@ watch(
         // 对于新增来说肯定是找不到的，但是得吧已有的全部去高亮
         list.value.forEach((ele) => {
           if (ele.active) {
+            ele.scrollTop = content.value?.scrollTop
             lastActive.value = ele.key
           }
           ele.active = false
@@ -127,6 +146,13 @@ watch(
   },
   { immediate: true }
 )
+watch(
+  () => list.value.find(tab => tab.active),
+  tab => {
+    if (content.value) content.value.scrollTop = tab?.scrollTop ?? 0
+  },
+  { flush: 'post' }
+)
 function isDisabled(index: number) {
   if (list.value.length > 1) {
     const dis = list.value[index].nav.secondConfirmation
@@ -145,7 +171,34 @@ onMounted(() => {
 
 <template>
   <div id="conteintBox" class="tab-manage-container flex flex-col">
-    <div v-show="!desktopMode" class="tab-button-list-wrapper" :inert="desktopMode">
+    <ElDialog v-if="compact && !desktopMode" v-model="tabsOpen" :title="`站内页签（${list.length}）`"
+      width="min(360px, calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)))"
+      modal-class="tab-dropdown-overlay" top="calc(49px + env(safe-area-inset-top))"
+      style="margin-left: calc(8px + env(safe-area-inset-left)); margin-bottom: 8px" append-to-body>
+      <div class="mobile-tabs">
+        <button v-if="list.length > 2" type="button" class="edit-tabs" :aria-pressed="editing" @click="editing = !editing">
+          {{ editing ? '完成排序' : '调整顺序' }}
+        </button>
+        <div v-for="(item, index) in list" :key="item.key" class="mobile-tab">
+          <button type="button" :aria-label="`切换到${item.label}`" :disabled="editing || !!closing.length" :aria-current="item.active ? 'page' : undefined" @click="changeTab(index)">
+            <component :is="navIcons[item.nav.icon]" v-if="item.nav.icon" aria-hidden="true" />
+            {{ item.label }}
+          </button>
+          <span v-if="!index">固定</span>
+          <template v-else-if="editing">
+            <button type="button" :disabled="index === 1" :aria-label="`上移${item.label}`" @click="moveTab(index, -1)">↑</button>
+            <button type="button" :disabled="index === list.length - 1" :aria-label="`下移${item.label}`" @click="moveTab(index, 1)">↓</button>
+          </template>
+          <SecondConfirmation v-else :disabled="() => isDisabled(index)" @done="closeTabHandler(item.key, true)">
+            <template #default="{ next }">
+              <button type="button" :disabled="!!closing.length" :aria-label="`关闭${item.label}`" @click="next"><Close aria-hidden="true" /></button>
+            </template>
+          </SecondConfirmation>
+        </div>
+        <p v-if="closeError" class="tab-close-error" role="alert">{{ closeError }}</p>
+      </div>
+    </ElDialog>
+    <div v-if="!compact" v-show="!desktopMode" class="tab-button-list-wrapper" :inert="desktopMode">
       <button
         type="button"
         class="tab-single-btn home-tab"
@@ -206,10 +259,10 @@ onMounted(() => {
         </template>
       </SlickList>
     </div>
-    <p v-if="closeError" class="tab-close-error" role="alert">{{ closeError }}</p>
+    <p v-if="closeError && !tabsOpen" class="tab-close-error" role="alert">{{ closeError }}</p>
     <div class="content flex-1">
       <!-- <vue-particles id="tsparticles" :options="particlesOptions" /> -->
-      <div class="fill-content">
+      <div ref="content" class="fill-content">
         <RouterView />
         <div v-if="!desktopMode && route.name !== 'chat'" class="h12"></div>
       </div>
@@ -219,6 +272,44 @@ onMounted(() => {
 </template>
 
 <style lang="less" scoped>
+:global(.el-overlay.tab-dropdown-overlay) {
+  background: transparent;
+}
+.mobile-tabs {
+  font-size: 16px;
+  max-height: calc(var(--viewport-height) - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mobile-tab {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--color-border);
+  gap: 4px;
+}
+.mobile-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.mobile-tab button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+}
+.mobile-tabs button[aria-current], .mobile-tabs .edit-tabs {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+.mobile-tabs button[aria-current] { background: var(--color-accent-soft); }
+.mobile-tabs button:disabled:not(:first-child) { opacity: 0.45; }
+.mobile-tabs svg { width: 18px; height: 18px; flex: none; }
 .tab-manage-container {
   padding: 0;
   flex: 1;

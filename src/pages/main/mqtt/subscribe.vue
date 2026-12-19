@@ -22,6 +22,7 @@ const qos = ref<QoS>(0)
 const validation = ref('')
 const activeCount = computed(() => props.subscriptions.filter((item) => item.active).length)
 async function submit() {
+  if (!props.connected || props.pending.has(topic.value)) return
   validation.value = topicError(topic.value)
   if (validation.value) return
   if (props.subscriptions.some((item) => item.topic === topic.value && item.active)) {
@@ -56,13 +57,17 @@ async function submit() {
         ><el-input
           id="mqtt-topic"
           v-model="topic"
+          autocapitalize="off"
+          :spellcheck="false"
+          :aria-invalid="!!validation"
+          :aria-describedby="validation ? 'topic-error' : undefined"
           placeholder="例如 sensors/+/temperature"
           :disabled="!connected"
           @input="validation = ''"
           ><template #prefix><span class="topic-slash">/</span></template></el-input
         >
       </div>
-      <el-select v-model="qos" aria-label="订阅 QoS" :disabled="!connected"
+      <el-select v-model="qos" popper-class="mqtt-device-menu" aria-label="订阅 QoS" :disabled="!connected"
         ><el-option v-for="level in [0, 1, 2]" :key="level" :label="`QoS ${level}`" :value="level"
       /></el-select>
       <el-button
@@ -74,7 +79,7 @@ async function submit() {
         >订阅</el-button
       >
     </form>
-    <p v-if="validation" class="field-error" role="alert">{{ validation }}</p>
+    <p v-if="validation" id="topic-error" class="field-error" role="alert">{{ validation }}</p>
     <TransitionGroup
       v-if="subscriptions.length"
       name="mqtt-topic"

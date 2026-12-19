@@ -1007,6 +1007,9 @@ onBeforeUnmount(() => {
           <input
             ref="pathInputEl"
             v-model="pathInput"
+            enterkeyhint="go"
+            autocapitalize="off"
+            :spellcheck="false"
             :disabled="refreshing"
             aria-label="目录路径"
             placeholder="输入绝对路径，如 /home/ubuntu"
@@ -1264,6 +1267,8 @@ onBeforeUnmount(() => {
         <div class="status-text" :title="statusSummary">
           <span class="directory-summary">{{ directorySummary }}</span><div v-if="selected && !busy" class="selected-details"><strong class="selected-name">{{ selected.name }}</strong><span class="status-tag">{{ selectedSize }}</span><code class="status-tag">{{ selectedMode }}</code></div><span v-if="refreshing" role="status">刷新中…</span><span v-else-if="stale" class="status-tag" role="status">内容可能已变，请刷新</span>
         </div>
+        <button v-if="selected && !busy && !selected.unsupportedName && (selected.kind === 'directory' || selected.kind === 'symlink' || fileViewer(selected.path))"
+          type="button" class="open-selection" :disabled="!canReadConnection()" @click="open(selected)">打开</button>
         <button v-if="selected && !busy" type="button" class="icon-btn" aria-label="选中项操作菜单" title="选中项操作" @click="openEntryContextMenu($event, selected)">⋯</button>
       </div>
       <div class="status-actions">
@@ -1287,6 +1292,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .files-app {
+  container-type:inline-size;
   user-select: none;
   -webkit-user-select: none;
   height: 100%;
@@ -1722,7 +1728,22 @@ button:focus-visible, input:focus-visible, tr:focus-visible { outline: 2px solid
   text-align: center;
 }
 
-@media (max-width: 640px) {
+.open-selection { display:none; flex:none; }
+@media (any-pointer:coarse) {
+  .open-selection { display:inline-flex; }
+  .files-app input { font-size:16px; min-height:44px; }
+}
+@container (max-width: 640px) {
+  .explorer-topbar { flex-wrap:nowrap; flex:none; overflow-x:auto; padding:4px; gap:4px; }
+  .filter-form,.top-actions,.nav-buttons { flex:none; }
+  .address-area { min-width:148px; }
+  .open-selection { display:inline-flex; }
+  .file-statusbar { padding:4px; gap:4px; overflow-x:auto; }
+  .status-details { min-width:max-content; gap:4px; }
+  .status-text { min-width:0; max-width:16vw; }
+  .status-details:has(.icon-btn) .status-text { display:none; }
+  .status-hidden-toggle { white-space:nowrap; }
+  .status-refresh { margin-left:0; }
   .explorer-body {
     flex-direction: column;
   }
@@ -1749,5 +1770,11 @@ button:focus-visible, input:focus-visible, tr:focus-visible { outline: 2px solid
   .shortcut-item {
     white-space: nowrap;
   }
+}
+@media (max-height:420px) {
+  .explorer-topbar { flex-wrap:nowrap; overflow-x:auto; padding-block:2px; flex:none; }
+  .explorer-body { flex-direction:row; }
+  .shortcut-sidebar { width:min(32%,196px); flex-direction:column; padding:4px; }
+  .shortcut-group,.shortcut-children { flex-direction:column; }
 }
 </style>

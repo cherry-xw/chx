@@ -162,8 +162,11 @@ watch(
   margin: 0 7px 0 5px;
 }
 @media (pointer: coarse) {
+  .navigation-tree {
+    padding-bottom: 56px;
+  }
   :deep(.el-tree-node__content) {
-    height: 36px;
+    height: var(--touch-target);
   }
 }
 @media (prefers-reduced-motion: reduce) {

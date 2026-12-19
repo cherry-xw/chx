@@ -58,13 +58,17 @@ onDeactivated(() => {
     <summary>生产管理 · {{ rows.length }} 台</summary>
     <p v-if="error" role="alert">{{ error }}</p>
     <section v-if="result">
-      <BindingCard v-if="'bindCode' in result" :value="result" />
-      <template v-else-if="result.password">
-        <p>出厂参数仅显示一次。工位另生成独立热点密码，写入并回读后再验收。</p>
-        <code>{{ JSON.stringify(result) }}</code>
+      <BindingCard v-if="'bindCode' in result" :value="result">
+        <button type="button" @click="result = undefined">确认并隐藏</button>
+      </BindingCard>
+      <template v-else>
+        <template v-if="result.password">
+          <p>出厂参数仅显示一次。工位另生成独立热点密码，写入并回读后再验收。</p>
+          <code>{{ JSON.stringify(result) }}</code>
+        </template>
+        <p v-else role="status">{{ result.deviceId }} 操作成功</p>
+        <button type="button" @click="result = undefined">确认并隐藏</button>
       </template>
-      <p v-else role="status">{{ result.deviceId }} 操作成功</p>
-      <button type="button" @click="result = undefined">确认并隐藏</button>
     </section>
     <fieldset :disabled="busy || !!result">
       <form @submit.prevent="run('provision')">
@@ -72,6 +76,8 @@ onDeactivated(() => {
           >工位设备 ID
           <input
             v-model.trim="id"
+            autocapitalize="off"
+            :spellcheck="false"
             required
             :pattern="esp01Id.source"
             placeholder="esp01-112233aabbcc"
@@ -118,6 +124,15 @@ onDeactivated(() => {
 summary {
   cursor: pointer;
 }
+section {
+  margin-block: 16px;
+  padding: 16px;
+  background: var(--color-panel-header);
+  border-radius: 8px;
+}
+fieldset div span {
+  margin-inline-end: auto;
+}
 fieldset {
   border: 0;
   min-width: 0;
@@ -130,5 +145,12 @@ fieldset div {
   flex-wrap: wrap;
   align-items: center;
   margin-top: 12px;
+}
+@container mqtt-workspace (max-width: 600px) {
+  .factory { padding: 12px; }
+  form label, fieldset div span { flex: 1 0 100%; min-width: 0; }
+  form label { display: grid; gap: 6px; }
+  fieldset div { border-top: 1px solid var(--color-border); padding-top: 12px; }
+  button { flex: 1 1 6rem; }
 }
 </style>

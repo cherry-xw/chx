@@ -1,421 +1,344 @@
-<template>
-  <div class="workflow-editor">
-    <!-- 工具栏 -->
-    <div class="toolbar">
-      <el-button type="primary" @click="saveWorkflow">保存</el-button>
-      <el-button @click="clearWorkflow">清空</el-button>
-      <el-button @click="undoFn" :disabled="!canUndo">撤销</el-button>
-      <el-button @click="redoFn" :disabled="!canRedo">重做</el-button>
-    </div>
-
-    <div class="editor-container">
-      <!-- 左侧面板：节点选择 -->
-      <div class="node-panel">
-        <h3>节点面板</h3>
-        <div
-          v-for="nodeType in nodeTypes"
-          :key="nodeType.type"
-          class="node-item"
-          draggable="true"
-          @dragstart="onDragStart($event, nodeType)"
-        >
-          {{ nodeType.label }}
-        </div>
-      </div>
-
-      <!-- 中间画布 -->
-      <div class="canvas-container" @dragover="onDragOver" @drop="onDrop">
-        <VueFlow
-          :nodes="nodes"
-          :edges="edges"
-          :fit-view-on-init="true"
-          :pan-on-scroll="true"
-          :zoom-on-scroll="true"
-          :prevent-scrolling="true"
-          @node-click="onNodeClick"
-          @edge-click="onEdgeClick"
-          @pane-click="onPaneClick"
-        >
-          <template #background>
-            <Background />
-          </template>
-          <template #controls>
-            <Controls />
-          </template>
-          <template #minimap>
-            <MiniMap />
-          </template>
-        </VueFlow>
-      </div>
-
-      <!-- 右侧面板：配置 -->
-      <div class="config-panel">
-        <h3>配置面板</h3>
-        <div v-if="selectedNode">
-          <h4>{{ selectedNode.label || selectedNode.type }}</h4>
-          <el-form label-position="top">
-            <el-form-item label="节点ID">
-              <el-input v-model="selectedNode.id" disabled />
-            </el-form-item>
-            <el-form-item label="节点名称">
-              <el-input v-model="selectedNode.label" />
-            </el-form-item>
-            <el-form-item label="节点类型">
-              <el-select v-model="selectedNode.type" disabled>
-                <el-option
-                  v-for="nodeType in nodeTypes"
-                  :key="nodeType.type"
-                  :label="nodeType.label"
-                  :value="nodeType.type"
-                />
-              </el-select>
-            </el-form-item>
-            <!-- 动态配置表单 -->
-            <component
-              :is="getConfigComponent(selectedNode.type)"
-              v-if="getConfigComponent(selectedNode.type)"
-              :node="selectedNode"
-              @update="onNodeUpdate"
-            />
-          </el-form>
-        </div>
-        <div v-else>
-          <p>请选择一个节点进行配置</p>
-        </div>
-      </div>
-    </div>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { ElButton, ElForm, ElFormItem, ElInput, ElOption, ElSelect } from 'element-plus'
-import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/form/style/css'
-import 'element-plus/es/components/form-item/style/css'
-import 'element-plus/es/components/input/style/css'
-import 'element-plus/es/components/option/style/css'
-import 'element-plus/es/components/select/style/css'
-import { ref, onMounted, nextTick } from 'vue'
-import type { NodeMouseEvent, EdgeMouseEvent } from '@vue-flow/core'
-import {
-  VueFlow,
-  useVueFlow
-} from '@vue-flow/core'
+import { computed, onDeactivated, ref, watch } from 'vue'
+import { ElDrawer } from 'element-plus'
+import 'element-plus/es/components/drawer/style/css'
+import { VueFlow, useVueFlow, type Connection } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
-// Import VueFlow base styles
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import '@vue-flow/minimap/dist/style.css'
 import { useWorkflowStore } from '@/stores/workflow'
 import { useNodeConfig } from '@/composables/useNodeConfig'
 import { useVueFlowHistory } from '@/composables/useVueFlowHistory'
+import { initDB } from '@/db'
+import type { Workflow, WorkflowNode } from '@/types/workflow'
 
 defineOptions({ name: 'WorkflowEditor' })
-
-interface NodeType {
-  type: string
-  label: string
-  icon?: string
-  color?: string
-}
-
-const nodeTypes: NodeType[] = [
-  { type: 'trigger', label: '触发器节点', color: '#10b981' },
-  { type: 'branch', label: '分支节点', color: '#f59e0b' },
-  { type: 'loop', label: '循环节点', color: '#8b5cf6' },
-  { type: 'parallel', label: '并行节点', color: '#06b6d4' },
-  { type: 'end', label: '结束节点', color: '#ef4444' }
-]
-
-// 初始化 Vue Flow
-const flowInstance = useVueFlow()
-
-// 解构实例属性
-const { nodes, edges, addNodes, removeNodes, removeEdges } = flowInstance
-
-// 工作流状态管理
-const workflowStore = useWorkflowStore()
-
-// 拖放状态
-const dragOver = ref(false)
-
-// 选中的节点
-const selectedNode = ref<any>(null)
-
-// 节点配置相关的 Composable
+const types = {
+  trigger: ['触发器', { triggerType: 'manual' }],
+  branch: ['分支', { condition: '', outcomes: [] }],
+  loop: ['循环', { collection: '', iterator: '' }],
+  parallel: ['并行', { paths: [] }],
+  end: ['结束', { status: 'completed' }]
+} as const
+type Kind = keyof typeof types
+type Graph = Pick<Workflow, 'nodes' | 'edges'>
+const store = useWorkflowStore()
+const flow = useVueFlow()
+const { nodes, edges } = flow
 const { getConfigComponent } = useNodeConfig()
+const canvas = ref<HTMLElement>()
+const selection = ref('')
+const selected = computed(() => nodes.value.find((node) => node.id === selection.value))
+const target = ref('')
+const saving = ref(false)
+const message = ref('')
+const dragging = ref(false)
 
-// Integrate useVueFlowHistory for undo/redo functionality
-const { canUndo, canRedo, undo: undoFn, redo: redoFn } = useVueFlowHistory(nodes, edges)
+function restore(graph: Graph) {
+  selection.value = ''
+  flow.setNodes(
+    graph.nodes.map(({ id, position, data, type }) => ({
+      id,
+      position,
+      label: data.label,
+      data: { ...data, kind: type }
+    }))
+  )
+  flow.setEdges(graph.edges)
+}
+restore(JSON.parse(JSON.stringify({ nodes: store.nodes, edges: store.edges })))
+const fitSavedGraph = nodes.value.length > 0
+let previousSize: { width: number; height: number } | undefined
+watch(
+  () => [flow.dimensions.value.width, flow.dimensions.value.height] as const,
+  ([width, height]) => {
+    if (!width || !height) return
+    if (previousSize && nodes.value.length) {
+      const { x, y, zoom } = flow.viewport.value
+      void flow.setViewport({
+        x: x + (width - previousSize.width) / 2,
+        y: y + (height - previousSize.height) / 2,
+        zoom
+      })
+    }
+    previousSize = { width, height }
+  },
+  { immediate: true }
+)
 
-// 初始化数据
-onMounted(() => {
-  // 从 store 加载现有工作流数据
-  if (workflowStore.currentWorkflowId) {
-    // Load the workflow from the store
-    workflowStore.loadWorkflow(workflowStore.currentWorkflowId)
+function readGraph(): Graph {
+  return {
+    nodes: nodes.value.map(({ id, position, data }) => {
+      const { kind, ...payload } = data
+      return { id, type: kind, position: { x: position.x, y: position.y }, data: payload }
+    }),
+    edges: edges.value.map(({ id, source, target }) => ({ id, source, target, type: 'default' }))
   }
-
-  // 适应视图
-  nextTick(() => {
-    setTimeout(() => {
-      flowInstance.fitView()
-    }, 100)
-  })
+}
+let beforeDrag = readGraph()
+const { canUndo, canRedo, undo, redo, snapshot } = useVueFlowHistory(
+  () => (dragging.value ? beforeDrag : readGraph()),
+  restore
+)
+function startDrag() {
+  beforeDrag = JSON.parse(snapshot.value)
+  dragging.value = true
+}
+watch(snapshot, () => {
+  message.value = ''
+})
+watch(selection, () => {
+  target.value = ''
+})
+onDeactivated(() => {
+  selection.value = ''
+  dragging.value = false
 })
 
-// 节点拖拽开始事件
-const onDragStart = (event: DragEvent, nodeType: NodeType) => {
-  event.dataTransfer?.setData('application/vueflow', nodeType.type)
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'copy'
+function add(kind: Kind, event?: DragEvent) {
+  const bounds = canvas.value?.getBoundingClientRect()
+  if (!bounds) return
+  const position = flow.screenToFlowCoordinate({
+    x: event?.clientX ?? bounds.left + bounds.width / 2,
+    y: event?.clientY ?? bounds.top + bounds.height / 2
+  })
+  position.x -= 75
+  position.y -= 22
+  if (!event) {
+    while (
+      nodes.value.some(
+        (n) => Math.abs(n.position.x - position.x) < 150 && Math.abs(n.position.y - position.y) < 65
+      )
+    )
+      position.y += 90
   }
-}
-
-// 拖拽进入画布
-const onDragOver = (event: DragEvent) => {
-  event.preventDefault()
-  dragOver.value = true
-}
-
-// 拖拽放置事件
-const onDrop = (event: DragEvent) => {
-  event.preventDefault()
-  dragOver.value = false
-
-  const nodeType = event.dataTransfer?.getData('application/vueflow') || ''
-
-  // 检查是否是有效的节点类型
-  if (!nodeType || !nodeTypes.some(nt => nt.type === nodeType)) {
-    return
-  }
-
-  // 获取画布上的坐标（相对于画布）
-  // 简单处理：将屏幕坐标转换为画布坐标
-  const position = { x: event.clientX - 100, y: event.clientY - 100 }
-
-  // 创建新节点
-  const newNode: any = {
-    id: `node_${Date.now()}`,
-    type: nodeType,
+  const [name, config] = types[kind]
+  const label = `${name} ${nodes.value.length + 1}`
+  flow.addNodes({
+    id: crypto.randomUUID(),
     position,
-    data: {
-      label: nodeType.charAt(0).toUpperCase() + nodeType.slice(1),
-      config: getDefaultNodeConfig(nodeType),
-      inputs: [],
-      outputs: [],
-      extensions: []
-    }
-  }
-
-  // 添加节点到 store
-  workflowStore.addNode(newNode)
-
-  // 添加节点到画布
-  addNodes([newNode])
-
-  // 选中这个节点
-  selectedNode.value = newNode
+    label,
+    data: { kind, label, config: structuredClone(config), inputs: [], outputs: [], extensions: [] }
+  })
+  if (!event)
+    void flow.setCenter(position.x + 75, position.y + 22, { zoom: flow.viewport.value.zoom })
 }
-
-// 获取默认节点配置
-const getDefaultNodeConfig = (nodeType: string) => {
-  switch (nodeType) {
-    case 'trigger':
-      return { triggerType: 'manual' }
-    case 'branch':
-      return { condition: '' }
-    case 'loop':
-      return { collection: '', iterator: '' }
-    case 'parallel':
-      return { paths: [] }
-    case 'end':
-      return { status: 'completed' }
-    default:
-      return {}
-  }
+function drop(event: DragEvent) {
+  const kind = event.dataTransfer?.getData('application/vueflow')
+  if (kind && Object.hasOwn(types, kind)) add(kind as Kind, event)
 }
-
-// 节点点击事件
-const onNodeClick = (event: NodeMouseEvent) => {
-  const node = event.node as any
-  selectedNode.value = node
-  workflowStore.selectNode(node)
+function available(source: string, target: string) {
+  return (
+    source !== target &&
+    nodes.value.some((n) => n.id === target) &&
+    !edges.value.some((e) => e.source === source && e.target === target)
+  )
 }
-
-// 边点击事件
-const onEdgeClick = (event: EdgeMouseEvent) => {
-  // 选中边的逻辑
-  console.log('Edge clicked:', event.edge)
+function connect({ source, target }: Pick<Connection, 'source' | 'target'>) {
+  if (!source || !target || !available(source, target)) return
+  flow.addEdges({ id: crypto.randomUUID(), source, target })
+  selection.value = ''
 }
-
-// 画布空白处点击
-const onPaneClick = () => {
-  // 清除选中状态
-  selectedNode.value = null
-  workflowStore.selectNode(null)
+function rename(node: WorkflowNode['data'], event: Event) {
+  node.label = (event.target as HTMLInputElement).value
+  if (selected.value) selected.value.label = node.label
 }
-
-// 保存工作流
-const saveWorkflow = () => {
-  // Save to store
-  workflowStore.saveWorkflow()
-  console.log('Workflow saved to store')
+function removeSelected() {
+  if (selected.value) flow.removeNodes(selected.value.id)
+  selection.value = ''
 }
-
-// 清空工作流
-const clearWorkflow = () => {
-  // 获取所有节点和边的ID
-  const nodeIds = nodes.value.map((n: any) => n.id)
-  const edgeIds = edges.value.map((e: any) => e.id)
-
-  removeNodes(nodeIds)
-  removeEdges(edgeIds)
-  selectedNode.value = null
-  workflowStore.selectNode(null)
-}
-
-// 节点更新事件
-const onNodeUpdate = (updatedNode: any) => {
-  // 更新节点数据到 store
-  workflowStore.updateNode(updatedNode.id, updatedNode)
-
-  // 保持对当前选中节点的引用
-  if (selectedNode.value && selectedNode.value.id === updatedNode.id) {
-    selectedNode.value = updatedNode
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  const saved = snapshot.value
+  try {
+    await initDB()
+    await store.saveWorkflow(JSON.parse(saved))
+    message.value = saved === snapshot.value ? '已保存到本机' : '仍有新改动未保存'
+  } catch (error) {
+    message.value = `保存失败，请重试：${error instanceof Error ? error.message : String(error)}`
+  } finally {
+    saving.value = false
   }
 }
 </script>
 
+<template>
+  <div class="workflow-editor">
+    <div class="toolbar">
+      <button :disabled="saving || dragging" @click="save">{{ saving ? '保存中' : '保存' }}</button>
+      <button :disabled="!canUndo" @click="undo">撤销</button>
+      <button :disabled="!canRedo" @click="redo">重做</button>
+      <button :disabled="!nodes.length" @click="restore({ nodes: [], edges: [] })">清空</button>
+    </div>
+    <span v-if="message" role="status">{{ message }}</span>
+    <div class="editor-container">
+      <div class="node-panel">
+        <button
+          v-for="(info, kind) in types"
+          :key="kind"
+          draggable="true"
+          @dragstart="$event.dataTransfer?.setData('application/vueflow', kind)"
+          @click="add(kind)"
+        >
+          ＋{{ info[0] }}
+        </button>
+      </div>
+      <div ref="canvas" class="canvas" @dragover.prevent @drop.prevent="drop">
+        <VueFlow
+          :fit-view-on-init="fitSavedGraph"
+          connect-on-click
+          @connect="connect"
+          @node-click="selection = $event.node.id"
+          @node-drag-start="startDrag"
+          @node-drag-stop="dragging = false"
+        >
+          <Background />
+          <Controls />
+          <MiniMap />
+        </VueFlow>
+      </div>
+    </div>
+    <el-drawer
+      :model-value="!!selected"
+      title="节点配置"
+      size="min(360px, 100%)"
+      append-to-body
+      @update:model-value="selection = ''"
+    >
+      <div v-if="selected" :key="selected.id" class="config">
+        <label
+          >节点名称<input :value="selected.data.label" @input="rename(selected.data, $event)"
+        /></label>
+        <template v-if="selected.data.kind === 'loop'">
+          <label>集合<input v-model="selected.data.config.collection" /></label>
+          <label>迭代变量<input v-model="selected.data.config.iterator" /></label>
+        </template>
+        <component
+          :is="getConfigComponent(selected.data.kind)"
+          :node="{ id: selected.id, position: selected.position, data: selected.data.config }"
+        />
+        <label
+          >连接到<select v-model="target">
+            <option value="">选择目标节点</option>
+            <option
+              v-for="n in nodes.filter((n) => available(selection, n.id))"
+              :key="n.id"
+              :value="n.id"
+            >
+              {{ n.data.label || n.id }}
+            </option>
+          </select></label
+        >
+        <button :disabled="!target" @click="connect({ source: selection, target })">
+          添加连线
+        </button>
+        <button
+          v-for="edge in edges.filter((e) => e.source === selection)"
+          :key="edge.id"
+          @click="flow.removeEdges(edge.id)"
+        >
+          断开 → {{ flow.findNode(edge.target)?.data.label || edge.target }}
+        </button>
+        <button @click="removeSelected">删除节点</button>
+        <button @click="selection = ''">完成</button>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
 <style scoped>
 .workflow-editor {
-  width: 100%;
-  height: 100vh;
+  height: 100%;
+  min-height: 280px;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
-
-.toolbar {
-  padding: 10px;
-  border-bottom: 1px solid #e4e7ed;
-  background-color: #f5f7fa;
+.toolbar,
+.node-panel,
+.config {
   display: flex;
-  gap: 10px;
-  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  overflow: auto;
 }
-
-.editor-container {
-  display: flex;
-  flex: 1;
-  overflow: hidden;
-}
-
+.config,
 .node-panel {
-  width: 200px;
-  border-right: 1px solid #e4e7ed;
-  padding: 15px;
-  background-color: #fafafa;
-  overflow-y: auto;
+  flex-direction: column;
 }
-
-.node-item {
-  padding: 10px;
-  margin-bottom: 8px;
-  background-color: white;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  cursor: move;
-  transition: all 0.2s;
-}
-
-.node-item:hover {
-  background-color: #ecf5ff;
-  border-color: #409eff;
-  box-shadow: 0 0 5px rgba(64, 158, 255, 0.3);
-}
-
-.canvas-container {
+.editor-container,
+.canvas {
+  display: flex;
   flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.canvas {
   position: relative;
-  background-color: #f8f9fa;
 }
-
-.canvas-container.drag-over {
-  outline: 2px dashed #409eff;
-  outline-offset: -2px;
-}
-
-.config-panel {
-  width: 300px;
-  border-left: 1px solid #e4e7ed;
-  padding: 15px;
-  background-color: #fafafa;
-  overflow-y: auto;
-}
-
-.config-panel h3 {
-  margin-top: 0;
-  margin-bottom: 15px;
-  color: #303133;
-}
-
-.config-panel h4 {
-  margin-top: 0;
-  color: #606266;
-}
-
-.config-panel p {
-  color: #909399;
-  font-style: italic;
-}
-
-/* Vue Flow 特定样式 */
-.vue-flow__pane {
-  cursor: grab;
-}
-
-.vue-flow__pane.active {
-  cursor: grabbing;
-}
-
-.vue-flow__handle {
-  width: 8px;
-  height: 8px;
-  background: #555;
-}
-
-.vue-flow__node {
-  border: 1px solid #dcdfe6;
+button,
+input,
+select {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: 4px;
-  background: white;
-  padding: 10px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-  min-width: 120px;
+  min-height: var(--touch-target);
+  padding: 6px 10px;
+  flex: none;
 }
-
-.vue-flow__node.trigger {
-  border-color: #10b981;
+button {
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-
-.vue-flow__node.branch {
-  border-color: #f59e0b;
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-
-.vue-flow__node.loop {
-  border-color: #8b5cf6;
+.toolbar button {
+  flex: 1;
 }
-
-.vue-flow__node.parallel {
-  border-color: #06b6d4;
+.config label {
+  display: grid;
+  gap: 4px;
 }
-
-.vue-flow__node.end {
-  border-color: #ef4444;
+.config :is(input, select),
+.config :deep(input) {
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
 }
-
-.vue-flow__edge {
-  stroke: #9ca3af;
-  stroke-width: 2px;
+.config :deep(:is(.el-input__wrapper, .el-select__wrapper, .el-button)) {
+  min-height: var(--touch-target);
+}
+.canvas :deep(.vue-flow__node-default) {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.canvas :deep(.vue-flow__controls-button) {
+  width: 36px;
+  height: 36px;
+  box-sizing: content-box;
+}
+@container (max-width:760px) {
+  .editor-container {
+    flex-direction: column;
+  }
+  .node-panel {
+    flex-direction: row;
+    flex: none;
+  }
+  .canvas :deep(.vue-flow__minimap) {
+    display: none;
+  }
+  .canvas :deep(.vue-flow__controls) {
+    display: flex;
+    margin: 4px;
+  }
 }
 </style>

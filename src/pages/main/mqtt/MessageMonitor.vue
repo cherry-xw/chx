@@ -4,7 +4,7 @@ import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/icon/style/css'
 import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/switch/style/css'
-import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch } from 'vue'
 import {
   Search,
   Delete,
@@ -27,6 +27,9 @@ const frozen = shallowRef<ReceivedMessage[]>([])
 const formatJSON = ref(true)
 const selectedId = ref<number>()
 const listElement = ref<HTMLElement>()
+const backButton = ref<HTMLButtonElement>()
+let trigger: HTMLButtonElement | undefined
+let observer: ResizeObserver | undefined
 const copied = ref(false)
 const copyError = ref('')
 const follow = ref(true)
@@ -61,12 +64,33 @@ function togglePause() {
 }
 function onScroll() {
   const element = listElement.value
-  if (element) follow.value = element.scrollHeight - element.scrollTop - element.clientHeight < 32
+  if (element?.clientHeight) follow.value = element.scrollHeight - element.scrollTop - element.clientHeight < 32
+}
+onMounted(() => {
+  if (!listElement.value || typeof ResizeObserver === 'undefined') return
+  observer = new ResizeObserver(() => {
+    if (listElement.value?.clientHeight && !paused.value && follow.value) void scrollToLatest()
+  })
+  observer.observe(listElement.value)
+})
+onUnmounted(() => observer?.disconnect())
+async function selectMessage(event: MouseEvent, id: number) {
+  trigger = event.currentTarget as HTMLButtonElement
+  selectedId.value = selectedId.value === id ? undefined : id
+  await nextTick()
+  if (selectedId.value === id) backButton.value?.focus()
+}
+async function closeDetail() {
+  selectedId.value = undefined
+  await nextTick()
+  trigger?.focus()
+  trigger = undefined
 }
 async function scrollToLatest() {
   follow.value = true
   await nextTick()
-  listElement.value?.scrollTo({ top: listElement.value.scrollHeight })
+  const element = listElement.value
+  if (element?.clientHeight && !paused.value) element.scrollTo({ top: element.scrollHeight })
 }
 watch(
   () => props.messages.at(-1)?.id,
@@ -77,15 +101,21 @@ watch(
 watch(visible, (items) => {
   if (!items.some((item) => item.id === selectedId.value)) selectedId.value = undefined
 })
-watch(selectedId, () => {
+watch([selectedId, body], () => {
   copied.value = false
   copyError.value = ''
 })
 async function copy() {
+  const payload = body.value
+  const id = selectedId.value
   try {
-    await navigator.clipboard.writeText(body.value)
+    await navigator.clipboard.writeText(payload)
+    if (id !== selectedId.value || payload !== body.value) return
+    copyError.value = ''
     copied.value = true
   } catch {
+    if (id !== selectedId.value || payload !== body.value) return
+    copied.value = false
     copyError.value = '复制失败，可选中报文手动复制'
   }
 }
@@ -119,6 +149,8 @@ function clear() {
     <div class="monitor-toolbar">
       <el-input
         v-model="filter"
+        autocapitalize="off"
+        :spellcheck="false"
         :prefix-icon="Search"
         clearable
         placeholder="筛选主题或消息内容"
@@ -151,7 +183,7 @@ function clear() {
           class="message-row"
           :class="{ selected: selectedId === message.id }"
           :aria-pressed="selectedId === message.id"
-          @click="selectedId = selectedId === message.id ? undefined : message.id"
+          @click="selectMessage($event, message.id)"
         >
           <time>{{ message.time }}</time
           ><span class="message-summary"
@@ -192,7 +224,7 @@ function clear() {
               : paused
                 ? '继续显示即可查看接收到的新消息。'
                 : !connected
-                  ? '从左侧选择设备并建立连接，然后订阅一个主题。'
+                  ? '先建立连接，再订阅主题。'
                   : !hasSubscriptions
                     ? '支持精确主题，也可以使用 + 或 # 监听多个设备。'
                     : '设备发布消息后，这里会实时显示主题和报文。'
@@ -206,10 +238,14 @@ function clear() {
       </div>
     </div>
     <Transition name="mqtt-detail"
-      ><div v-if="selected" class="message-detail">
+      ><div v-if="selected" class="message-detail" @keydown.esc="closeDetail">
+        <button ref="backButton" type="button" class="text-action back-to-messages" @click="closeDetail">
+          ← 返回消息列表
+        </button>
         <div class="detail-heading">
           <div>
-            <span class="eyebrow">PAYLOAD</span><code>{{ selected.topic }}</code>
+            <span class="eyebrow">{{ selected.time }} · QoS {{ selected.qos }} · {{ selected.bytes }} B{{ selected.retain ? ' · 保留消息' : '' }}</span>
+            <code>{{ selected.topic }}</code>
           </div>
           <div>
             <el-switch v-model="formatJSON" active-text="JSON" aria-label="格式化 JSON" /><el-button
@@ -217,7 +253,7 @@ function clear() {
               :icon="CopyDocument"
               @click="copy"
               >{{ copied ? '已复制' : '复制' }}</el-button
-            ><el-button text @click="selectedId = undefined">收起</el-button>
+            ><el-button class="collapse-detail" text @click="closeDetail">收起</el-button>
           </div>
         </div>
         <pre tabindex="0">{{ body || '(空报文)' }}</pre>

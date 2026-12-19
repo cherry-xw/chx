@@ -109,4 +109,8 @@ button:disabled { color: var(--color-text-muted); opacity: 0.55; cursor: not-all
 .viewer img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; }
 p { margin: 8px 12px; font-size: 13px; }
 @media (pointer: coarse) { button, .zoom-capsule .icon-btn { min-height: 44px; } .zoom-capsule .icon-btn { width: 44px; } }
+@media (max-width:768px), (max-height:480px) {
+  .image-toolbar { flex:none; flex-wrap:nowrap; overflow-x:auto; padding:4px; }
+  .toolbar-group { flex:none; }
+}
 </style>

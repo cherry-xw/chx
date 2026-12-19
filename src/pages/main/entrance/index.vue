@@ -58,7 +58,7 @@ import {
   SITE_HEAT_KEY,
   writeHeat
 } from '@/utils/usage-heat'
-import { layoutPresets } from '@/utils/directory-presets'
+import { LAYOUT_CUSTOM_PRESET, layoutPresets } from '@/utils/directory-presets'
 import {
   buildSiteSearchItems,
   rankSiteSearchItems,
@@ -415,6 +415,18 @@ const { running: pageMotion } = useAmbientFocus(
       <div class="directory-heading">
         <h2>站点目录</h2>
         <div class="layout-switcher" role="group" aria-label="快捷切换布局场景">
+          <select
+            class="preset-select"
+            aria-label="布局场景"
+            :value="layout.presetId"
+            :disabled="sorting"
+            @change="layout.applyPreset(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-if="layout.presetId === LAYOUT_CUSTOM_PRESET" :value="LAYOUT_CUSTOM_PRESET" disabled>自定义</option>
+            <option v-for="preset in layoutPresets" :key="preset.id" :value="preset.id">
+              {{ preset.label }}
+            </option>
+          </select>
           <button
             v-for="preset in layoutPresets"
             :key="preset.id"
@@ -1221,15 +1233,25 @@ h1 {
   }
 }
 @container entrance (max-width: 700px) {
-  .featured-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .entrance-overview {
     flex-wrap: wrap;
     gap: 6px 10px;
   }
   .portal-links {
     gap: 4px;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .portal-links a {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+  .portal-links svg:last-child {
+    display: none;
+  }
+  .entrance-footer-meta {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .directory-note {
     display: none;
@@ -1241,12 +1263,6 @@ h1 {
   }
   .category-filters button {
     flex-shrink: 0;
-    min-height: 32px;
-  }
-}
-@media (pointer: coarse) {
-  .portal-links a,
-  .category-more {
     min-height: 32px;
   }
 }
@@ -1264,6 +1280,7 @@ h1 {
   }
 }
 
+.preset-select,
 .layout-toggle,
 .layout-toolbar button,
 .topic-summary button {
@@ -1449,27 +1466,107 @@ button:disabled {
     border-color: var(--color-accent);
   }
 }
-@media (pointer: coarse) {
-  .move-controls button,
-  .drag-handle {
-    width: 32px;
-    height: 32px;
+.preset-select {
+  display: none;
+}
+@container entrance (max-width: 850px) {
+  .preset-toggle {
+    display: none;
+  }
+  .preset-select {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .layout-switcher {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .layout-toggle {
+    flex-shrink: 0;
   }
 }
-@container entrance (max-width: 600px) {
+@container entrance (max-width: 700px) {
   .directory-heading {
     flex-wrap: wrap;
     gap: 6px;
   }
   .directory-search {
     width: 100%;
-    order: 3;
+    font-size: 14px;
   }
   .layout-switcher {
     margin-left: auto;
+    max-width: 100%;
   }
   .topic-summary .topic-stats {
     margin-left: 0;
+  }
+  .category-more {
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .category-detail {
+    width: calc(100% - 16px);
+    max-height: calc(var(--viewport-height) - 16px);
+    overscroll-behavior: contain;
+  }
+  .move-controls {
+    flex-shrink: 0;
+  }
+  .is-editing .category-divider {
+    display: none;
+  }
+}
+@container entrance (max-width: 280px) {
+  .featured-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .layout-switcher {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 1024px), (pointer: coarse) {
+  .entrance-overview, .portal-links, .section-heading, .directory-heading, .layout-switcher {
+    flex-wrap: wrap;
+  }
+  h1, .category-detail h2 { font-size: 18px; }
+  .overview-count, .opening-mode, .section-heading > span, .directory-note,
+  .category-count, .category-filters button span, .category-caption, .topic-summary > span, .layout-toolbar,
+  .storage-notice, .entrance-footer, .directory-empty p {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .section-heading h2, .directory-heading h2, .category-title h2,
+  .is-topic .category-title h2, .topic-summary h2 {
+    font-size: 16px;
+  }
+  .opening-mode button,
+  .portal-links a,
+  .directory-search,
+  .category-filters button,
+  .category-more,
+  .layout-toggle,
+  .layout-toolbar button,
+  .topic-summary button,
+  .directory-empty button,
+  .preset-select {
+    min-height: var(--touch-target);
+    font-size: 16px;
+  }
+  .shortcut-key {
+    display: none;
+  }
+  .move-controls button,
+  .site-move-controls button,
+  .drag-handle {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  .move-controls svg,
+  .site-move-controls svg {
+    width: 16px;
+    height: 16px;
   }
 }
 </style>

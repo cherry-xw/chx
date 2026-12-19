@@ -23,6 +23,7 @@ const PropertiesApp = defineAsyncComponent(() => import('@/features/desktop/apps
 const SettingsApp = defineAsyncComponent(() => import('@/features/desktop/apps/SettingsApp.vue'))
 const TasksDiagnosticsApp = defineAsyncComponent(() => import('@/features/desktop/apps/TasksDiagnosticsApp.vue'))
 
+defineOptions({ name: 'DesktopSession' })
 const store = useDesktopStore()
 const router = useRouter()
 const error = ref('')
@@ -114,7 +115,11 @@ function updateTime() {
   date.value = now.toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' })
 }
 
+const viewportTop = ref(0)
 function updateViewport() {
+  const viewport = window.visualViewport
+  if (viewport && viewport.scale && viewport.scale !== 1) return
+  viewportTop.value = viewport?.offsetTop || 0
   store.updateViewportBounds({
     width: window.visualViewport?.width || window.innerWidth,
     height: window.visualViewport?.height || window.innerHeight,
@@ -534,6 +539,13 @@ function openAppShortcutMenu(event: MouseEvent, appId: DesktopShortcutId, title:
   })
 }
 
+function selectMappedItem(event: MouseEvent, entry: FileEntryDto) {
+  selectedShortcutId.value = `map-${entry.path}`
+  if (event && (store.viewport.width <= 768 || ('pointerType' in event && event.pointerType === 'touch'))) {
+    openMappedItemMenu(event, entry)
+  }
+}
+
 function openMappedItemMenu(event: MouseEvent, entry: FileEntryDto) {
   event.preventDefault()
   event.stopPropagation()
@@ -691,6 +703,7 @@ onMounted(async () => {
   clock = setInterval(updateTime, 30000)
   window.addEventListener('resize', updateViewport)
   window.visualViewport?.addEventListener('resize', updateViewport)
+  window.visualViewport?.addEventListener('scroll', updateViewport)
   observer = new ResizeObserver(updateViewport)
   if (taskbar.value?.$el instanceof HTMLElement) observer.observe(taskbar.value.$el)
 })
@@ -700,12 +713,14 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   window.removeEventListener('resize', updateViewport)
   window.visualViewport?.removeEventListener('resize', updateViewport)
+  window.visualViewport?.removeEventListener('scroll', updateViewport)
 })
 </script>
 
 <template>
     <main
       class="desktop"
+      :style="{ top: `${viewportTop}px` }"
       @pointerdown="clearShortcutSelection"
       @contextmenu="openDesktopCanvasMenu"
     >
@@ -769,7 +784,7 @@ onBeforeUnmount(() => {
             }"
             :disabled="!store.isConnected || !!entry.unsupportedName || deletingPath === entry.path"
             :title="`${entry.path}${remoteDesktopStale ? '（已断线，快照已过期）' : ''}`"
-            @click="selectedShortcutId = `map-${entry.path}`"
+            @click="selectMappedItem($event, entry)"
             @dblclick="openRemoteDesktopEntry(entry)"
             @keydown.enter.prevent="openRemoteDesktopEntry(entry)"
             @contextmenu="openMappedItemMenu($event, entry)"
@@ -877,7 +892,7 @@ onBeforeUnmount(() => {
 .desktop {
   position:fixed;
   inset:0;
-  height:100dvh;
+  height:var(--desktop-viewport-height, 100dvh);
   overflow:hidden;
   background:var(--color-background);
   color:var(--color-text);

@@ -133,6 +133,7 @@ watch(
   }
 )
 function submit() {
+  if (locked.value) return
   formError.value = ''
   if (!selected.value) formError.value = '请先选择一个客户端设备'
   else if (!form.value.url.trim() || (!form.value.password && selected.value !== manual.clientId))
@@ -271,13 +272,16 @@ onUnmounted(() => {
       <div class="field">
         <label for="mqtt-address">服务地址 <span>WebSocket</span></label>
         <div class="address-input">
-          <el-select v-model="form.protocol" :disabled="locked" aria-label="连接协议"
+          <el-select v-model="form.protocol" popper-class="mqtt-device-menu" :disabled="locked" aria-label="连接协议"
             ><el-option label="wss://" value="wss://" /><el-option
               label="ws://"
               value="ws://" /></el-select
           ><el-input
             id="mqtt-address"
             v-model="form.url"
+            inputmode="url"
+            autocapitalize="off"
+            :spellcheck="false"
             placeholder="broker.example.com:8084/mqtt"
             :disabled="!selected || locked"
           />
@@ -310,6 +314,8 @@ onUnmounted(() => {
             ><el-input
               id="mqtt-user"
               v-model="form.username"
+              autocapitalize="off"
+              :spellcheck="false"
               placeholder="可选，按服务端要求填写"
               :readonly="locked || selected !== manual.clientId"
               autocomplete="username"

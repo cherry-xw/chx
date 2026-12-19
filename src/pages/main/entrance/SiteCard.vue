@@ -175,7 +175,7 @@ const opening = useLinkOpeningStore()
 }
 @media (pointer: coarse) {
   .site-card {
-    min-height: 36px;
+    min-height: var(--touch-target);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -227,9 +227,45 @@ const opening = useLinkOpeningStore()
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
-@container entrance (max-width: 400px) {
+@container entrance (max-width: 700px) {
+  .featured {
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 2px;
+    text-align: center;
+  }
+  .featured .site-mark {
+    width: 24px;
+  }
+  .featured .site-copy {
+    width: 100%;
+  }
+  .featured .site-description {
+    display: none;
+  }
+  .detailed .site-copy {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detailed .site-name,
   .site-domain {
-    max-width: 120px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    justify-self: start;
+  }
+}
+@media (max-width: 1024px), (pointer: coarse) {
+  .site-card:not(.featured) .site-copy {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .site-name { font-size: 16px; }
+  .site-description, .site-domain { font-size: 14px; }
+  .site-name, .site-description, .site-domain {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .site-card:not(.featured) {
+    padding-block: 8px;
   }
 }
 </style>

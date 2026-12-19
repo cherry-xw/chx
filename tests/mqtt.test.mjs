@@ -103,12 +103,16 @@ test('relay controls use the displayed sequence, refresh after events, renew tic
   const sent = []
   const secondCommands = []
   let tickets = 0
+  let listRequests = 0
   let revoked = false
   const registered = { ...device, online: false, fresh: false, state: null }
   let rows = [registered, second, unsupported]
   transport.request = async (path, method, body) => {
     if (revoked) throw Response.json({ msg: '设备授权已撤销' }, { status: 403 })
-    if (path === '/iot/devices' && method === 'GET') return { status: true, data: rows }
+    if (path === '/iot/devices' && method === 'GET') {
+      listRequests++
+      return { status: true, data: rows }
+    }
     if (path === '/iot/mqtt-ticket' && method === 'POST') {
       return {
         status: true,
@@ -174,6 +178,19 @@ test('relay controls use the displayed sequence, refresh after events, renew tic
   assert.equal(secondCommands[0].sessionId, second.state.sessionId)
   assert.equal(secondCommands[0].expectedSeq, 8)
   assert.equal(secondCommands[0].relay, true)
+  const pending = { ...secondCommands[0], status: 'pending' }
+  rows = [device, { ...second, commands: [pending] }]
+  await relay.refresh()
+  await relay.send(relay.devices.value[1], true)
+  await relay.send(relay.devices.value[1])
+  assert.equal(secondCommands.length, 1)
+  assert.equal(relay.devices.value[1].state.relay, false)
+  rows = [device, { ...second, commands: [{ ...pending, status: 'unknown' }] }]
+  t.mock.timers.tick(1500)
+  await tick()
+  assert.equal(relay.devices.value[1].commands[0].status, 'unknown')
+  assert.equal(relay.devices.value[1].state.relay, false)
+  assert.equal(secondCommands.length, 1)
   assert.match(sent[0].requestId, /^[a-zA-Z0-9_.:-]{1,48}$/)
   assert.deepEqual(sent, [
     {
@@ -214,9 +231,21 @@ test('relay controls use the displayed sequence, refresh after events, renew tic
     [second.deviceId]
   )
   assert.equal(relay.commandErrors.has(deviceId), false)
+  assert.equal(relay.refreshed.value, false)
+  const before = listRequests
+  const refresh = relay.refreshManually()
+  assert.equal(relay.refreshing.value, true)
+  await Promise.all([refresh, relay.refreshManually()])
+  assert.equal(listRequests, before + 1)
+  assert.equal(relay.refreshing.value, false)
+  assert.equal(relay.refreshed.value, true)
+  t.mock.timers.tick(3000)
+  assert.equal(relay.refreshed.value, false)
   relay.credentials.value = { deviceId, bindCode: 'temporary', expiresAt: null }
   revoked = true
-  await relay.refresh()
+  await relay.refreshManually()
+  assert.equal(relay.refreshing.value, false)
+  assert.equal(relay.refreshed.value, false)
   assert.equal(relay.devices.value.length, 0)
   assert.equal(relay.credentials.value, undefined)
   assert.equal(relay.feed.connected.value, false)

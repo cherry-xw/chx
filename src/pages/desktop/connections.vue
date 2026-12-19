@@ -8,6 +8,7 @@ import DesktopIcon from '@/features/desktop/shell/DesktopIcon.vue'
 import ConnectionEntryCard from '@/features/desktop/shell/ConnectionEntryCard.vue'
 import { desktopMessageBox } from '@/features/desktop/shell/desktopDialogs'
 
+defineOptions({ name: 'DesktopConnections' })
 const store = useDesktopStore()
 const router = useRouter()
 const active = ref(true)
@@ -326,7 +327,7 @@ watch(() => store.configurationIdentity, () => {
 
 <style scoped>
 .connections-page { padding:12px; background:var(--color-background); color:var(--color-text); font-size:12px; line-height:1.6; }
-.connections-content { min-width:0; }
+.connections-content { min-width:0; container-type:inline-size; overflow-wrap:anywhere; }
 .transport-selection { margin:8px 0; padding:8px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface); }
 .transport-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .transport-selection>label { display:inline-block; margin-right:8px; }.transport-selection p { margin:4px 0; }
@@ -358,6 +359,21 @@ input::placeholder { color:var(--color-text-muted); }label { display:grid; gap:4
 .card-heading { min-height:34px; padding:8px; background:var(--color-panel-header); border-bottom:1px solid var(--color-border); flex-wrap:nowrap; }.card-heading>svg { flex:none; }.card-heading h3 { flex:1; min-width:0; overflow-wrap:anywhere; }.card-heading>span { flex:none; }
 dl { margin:8px; }dl>div { display:flex; gap:8px; margin:4px 0; }dt { flex:none; color:var(--color-text-muted); }dd { margin:0; overflow-wrap:anywhere; }.card-actions { padding:0 8px 8px; }.card-actions>.primary { margin-left:auto; }code { display:block; overflow-wrap:anywhere; margin:8px 0; font-size:12px; }
 :is(button,input,select,a,summary):focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; }.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-@media(pointer:coarse) { button,input:not([type=checkbox]),.remember-field,summary { min-height:44px; }input:not([type=checkbox]) { font-size:16px; } }
-@media(pointer:coarse) { .transport-selection select { min-height:44px; } }
+@media (max-width:1024px), (pointer:coarse) {
+  .connections-page, h3, input:not([type=checkbox]) { font-size:16px; }
+  h2 { font-size:18px; }
+  .save-mode, .card-heading>span, .section-heading h2>span, .field-error { font-size:14px; }
+  button, input:not([type=checkbox]), .remember-field, summary { min-height:44px; }
+}
+@media(pointer:coarse) {
+  .transport-selection select { min-height:44px; font-size:16px; }
+  .heading-actions a { display:inline-flex; align-items:center; min-height:44px; }
+}
+@container (max-width:560px) {
+  .form-grid { grid-template-columns:minmax(0,1fr); }
+  .form-grid label { min-width:0; }
+  .form-actions button { flex:1 1 auto; }
+  .heading-actions { width:100%; justify-content:space-between; }
+  input:not([type=checkbox]),.transport-selection select { font-size:16px; scroll-margin-block:16px; }
+}
 </style>

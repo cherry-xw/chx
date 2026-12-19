@@ -14,6 +14,9 @@ export function useRelayControl() {
   const devices = ref<RelayDevice[]>([])
   const credentials = ref<BindingCode>()
   const loading = ref(true)
+  const refreshing = ref(false)
+  const refreshed = ref(false)
+  let feedbackTimer: ReturnType<typeof setTimeout>
   const busy = ref(false)
   const loadError = ref('')
   const actionError = ref('')
@@ -83,6 +86,7 @@ export function useRelayControl() {
       } catch (error) {
         if (disposed) return
         loadError.value = message(error)
+        refreshed.value = false
         if (
           error instanceof Error &&
           'status' in error &&
@@ -117,6 +121,23 @@ export function useRelayControl() {
         current = undefined
       })
     return current
+  }
+
+  async function refreshManually() {
+    if (disposed || loading.value || busy.value || refreshing.value) return
+    clearTimeout(feedbackTimer)
+    refreshed.value = false
+    refreshing.value = true
+    try {
+      await refresh()
+      if (disposed || loadError.value) return
+      refreshed.value = true
+      feedbackTimer = setTimeout(() => {
+        refreshed.value = false
+      }, 3000)
+    } finally {
+      refreshing.value = false
+    }
   }
 
   watch(feed.state, async (state) => {
@@ -199,6 +220,7 @@ export function useRelayControl() {
   onScopeDispose(() => {
     disposed = true
     clearTimeout(timer)
+    clearTimeout(feedbackTimer)
   })
   return {
     devices,
@@ -212,6 +234,9 @@ export function useRelayControl() {
     feed,
     streaming,
     refresh,
+    refreshManually,
+    refreshing,
+    refreshed,
     send,
     operate
   }

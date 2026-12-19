@@ -8,6 +8,29 @@ import { compileStyle, parse } from 'vue/compiler-sfc'
 import { createPinia, setActivePinia } from 'pinia'
 import { colorPalettes, useModeStore, useUserInfoStore } from '../src/stores/counter.ts'
 import { useLinkOpeningStore } from '../src/stores/link-opening.ts'
+import { useVueFlowHistory } from '../src/composables/useVueFlowHistory.ts'
+
+test('workflow undo restores empty graph and redo survives restore until a new edit', async () => {
+  const graph = ref({ nodes: [], edges: [] })
+  const history = useVueFlowHistory(() => graph.value, value => { graph.value = value })
+  graph.value.nodes.push({ id: 'a' }, { id: 'b' })
+  await nextTick()
+  graph.value.edges.push({ source: 'a', target: 'b' })
+  await nextTick()
+  history.undo()
+  await nextTick()
+  assert.equal(graph.value.edges.length, 0)
+  history.undo()
+  await nextTick()
+  assert.equal(graph.value.nodes.length, 0)
+  history.redo()
+  await nextTick()
+  assert.equal(graph.value.nodes.length, 2)
+  assert.equal(history.canRedo.value, true)
+  graph.value.nodes[0].label = '修改'
+  await nextTick()
+  assert.equal(history.canRedo.value, false)
+})
 import { useActivityMotionStore } from '../src/stores/activity-motion.ts'
 import {
   personalServices,

@@ -270,13 +270,12 @@ test('an upload can be locally cancelled from its creation callback even for a z
 
 test('websocket connection waits for authentication before resolving', async (t) => {
   const old = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket, window: globalThis.window }
-  let socket
   class FakeSocket extends EventTarget {
     static OPEN = 1
     static CONNECTING = 0
     readyState = 0
     sent = []
-    constructor() { super(); socket = this }
+    constructor() { super(); FakeSocket.instance = this }
     send(data) { this.sent.push(JSON.parse(data)) }
     close() { this.readyState = 3; this.dispatchEvent(new Event('close')) }
     message(data) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })) }
@@ -293,6 +292,7 @@ test('websocket connection waits for authentication before resolving', async (t)
   const connected = runtime.ensureWebSocketConnected().then(() => { done = true })
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(done, false)
+  const socket = FakeSocket.instance
   socket.readyState = FakeSocket.OPEN
   socket.dispatchEvent(new Event('open'))
   assert.equal(socket.sent[0].type, 'authenticate')

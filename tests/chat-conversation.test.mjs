@@ -341,6 +341,45 @@ test('the tree locates junctions and always opens complete branches to their lea
   )
 })
 
+test('branch drawer previews without navigation and locates the chosen parent only on confirmation', async t => {
+  const props = reactive({
+    turns: [makeTurn('a', null), makeTurn('b', null), makeTurn('leaf', 'b')],
+    selectedId: 'a', narrow: true, locked: false
+  })
+  const choices = []
+  const root = node('root')
+  const app = renderer.createApp({ render: () => h(ChatTranscript, {
+    ...props, onSelect(id) { choices.push(id); props.selectedId = id }
+  }, { composer: () => h('textarea') }) })
+  app.use(createPinia())
+  app.mount(root)
+  const previousCSS = globalThis.CSS
+  globalThis.CSS = { escape: value => value }
+  t.after(() => { app.unmount(); globalThis.CSS = previousCSS })
+  const reading = byClass(root, 'chat-path')
+  reading.querySelector = selector => selector === '[data-turn-id="b"]' ? { offsetTop: 116 } : null
+  const drawer = byClass(root, 'branch-drawer')
+  const open = async () => {
+    byClass(root, 'transcript-actions').children.find(item => item.tag === 'button').props.onClick()
+    await nextTick()
+    assert.equal(Boolean(byClass(drawer, 'branch-preview')), false)
+    const button = walk(drawer).find(item => item.props['aria-label'] === '问题 b')
+    button.props.onClick({ currentTarget: button })
+    await nextTick()
+    assert.equal(text(byClass(drawer, 'branch-question')), '问题 b')
+    assert.deepEqual(choices, [])
+  }
+  await open()
+  drawer.close()
+  await nextTick()
+  await open()
+  byClass(drawer, 'locate').props.onClick()
+  await nextTick()
+  assert.equal(drawer.open, false)
+  assert.deepEqual(choices, ['leaf'])
+  assert.equal(reading.scrollTop, 100)
+})
+
 test('message copy distinguishes exact Markdown from displayed plain text and rich HTML', async (t) => {
   const copied = []
   const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
@@ -499,6 +538,11 @@ test('thinking stays collapsed while receiving text and animates only new text o
 })
 
 test('composer keeps drafts during loading and validation and swaps Send for Stop', async (t) => {
+  const previousWindow = globalThis.window
+  globalThis.window = Object.assign(new EventTarget(), {
+    matchMedia: () => Object.assign(new EventTarget(), { matches: false })
+  })
+  t.after(() => { globalThis.window = previousWindow })
   const props = reactive({
     turns: [],
     selectedId: null,
@@ -531,6 +575,7 @@ test('composer keeps drafts during loading and validation and swaps Send for Sto
         onSend: () => actions.push('send'),
         onStop: () => actions.push('stop'),
         onAddImages: (files) => actions.push(files.map(file => file.name).join(',')),
+        onRetryImage: key => actions.push(`retry:${key}`),
         onRemoveImage: (key) => { props.composer.draftImages = props.composer.draftImages.filter(image => image.key !== key) },
         onSetSearch: (enabled) => {
           props.composer.search = enabled
@@ -585,6 +630,14 @@ test('composer keeps drafts during loading and validation and swaps Send for Sto
   await nextTick()
   const file = new File(['synthetic'], '截图.png', { type: 'image/png' })
   const textarea = walk(form()).find((item) => item.tag === 'textarea')
+  textarea.props.onKeydown({ key: 'Enter', preventDefault: () => assert.fail('touch Enter should insert a newline') })
+  for (const narrow of [true, false, true]) {
+    props.narrow = narrow
+    await nextTick()
+    assert.equal(walk(form()).find(item => item.tag === 'textarea') === textarea, true)
+    assert.equal(textarea.value, '保留草稿')
+  }
+  assert.deepEqual(actions, [])
   textarea.props.onPaste({ clipboardData: { files: [file], getData: () => '' }, preventDefault() {} })
   assert.equal(actions.pop(), '截图.png')
   const fileDrop = { dataTransfer: { types: ['Files'], files: [file] }, preventDefault() {} }
@@ -618,6 +671,12 @@ test('composer keeps drafts during loading and validation and swaps Send for Sto
   assert.match(text(viewer), /截图\.png1\/2/)
   byClass(viewer, 'viewer-close').props.onClick()
   assert.equal(viewer.open, false)
+  Object.assign(props.composer.draftImages[0], { state: 'failed', error: '上传失败' })
+  props.composer.imageIssue = '请重试或移除上传失败的图片。'
+  await nextTick()
+  submit()
+  walk(form()).find(item => item.props['aria-label'] === '重试上传：截图.png').props.onClick()
+  assert.deepEqual(actions.splice(0), ['retry:draft-image'])
   walk(form()).find(item => item.props['aria-label'] === '移除：截图.png').props.onClick()
   await nextTick()
   walk(form()).find(item => item.props['aria-label'] === '移除：第二张.png').props.onClick()

@@ -112,7 +112,7 @@ function openTitlebarContextMenu(event: MouseEvent) {
       {
         id: 'win-snap-left',
         label: '左半屏并排',
-        disabled: store.viewport.width < appDef.value.minWidth * 2,
+        disabled: store.viewport.width <= 768 || store.viewport.width < appDef.value.minWidth * 2,
         disabledReason: '画布宽度不足以并排显示',
         action: () => {
           store.snapWindow(props.windowItem.windowId, 'left')
@@ -121,7 +121,7 @@ function openTitlebarContextMenu(event: MouseEvent) {
       {
         id: 'win-snap-right',
         label: '右半屏并排',
-        disabled: store.viewport.width < appDef.value.minWidth * 2,
+        disabled: store.viewport.width <= 768 || store.viewport.width < appDef.value.minWidth * 2,
         disabledReason: '画布宽度不足以并排显示',
         dividerAfter: true,
         action: () => {
@@ -131,13 +131,13 @@ function openTitlebarContextMenu(event: MouseEvent) {
       {
         id: 'win-move',
         label: '键盘移动',
-        disabled: props.windowItem.state !== 'normal' || store.viewport.width < 768,
+        disabled: props.windowItem.state !== 'normal' || store.viewport.width <= 768,
         action: () => startGeometry('move')
       },
       {
         id: 'win-resize',
         label: '键盘缩放',
-        disabled: props.windowItem.state !== 'normal' || store.viewport.width < 768,
+        disabled: props.windowItem.state !== 'normal' || store.viewport.width <= 768,
         action: () => startGeometry('resize')
       },
       {
@@ -188,7 +188,7 @@ onMounted(() => {
           emit('focus', props.windowItem.windowId)
         },
         move: (event) => {
-          if (props.windowItem.state !== 'normal' || store.viewport.width < 768) return
+          if (props.windowItem.state !== 'normal' || store.viewport.width <= 768) return
           emit('updateRect', props.windowItem.windowId, {
             x: props.windowItem.rect.x + event.dx,
             y: props.windowItem.rect.y + event.dy,
@@ -206,7 +206,7 @@ onMounted(() => {
           emit('focus', props.windowItem.windowId)
         },
         move: (event) => {
-          if (props.windowItem.state !== 'normal' || store.viewport.width < 768) return
+          if (props.windowItem.state !== 'normal' || store.viewport.width <= 768) return
           const nextWidth = Math.max(appDef.value.minWidth, event.rect.width)
           const nextHeight = Math.max(appDef.value.minHeight, event.rect.height)
           const nextX = props.windowItem.rect.x + event.deltaRect.left
@@ -266,12 +266,15 @@ onBeforeUnmount(() => {
         <button ref="windowMenuButton" type="button" class="window-control-btn" :aria-expanded="menuOpen" aria-label="窗口菜单" @click.stop="menuOpen = !menuOpen"><DesktopIcon name="more" :size="16" /></button>
         <div v-if="menuOpen" class="window-menu" aria-label="窗口操作">
           <button v-if="windowItem.appId === 'terminal'" type="button" :aria-pressed="terminalSidebarOpen" @click="setTerminalSidebarOpen(!terminalSidebarOpen)">目录</button>
+          <template v-if="store.viewport.width > 768">
           <button type="button" @click="emit('toggleMaximize', windowItem.windowId); menuOpen = false">最大化 / 还原</button>
           <button type="button" :disabled="store.viewport.width < appDef.minWidth * 2" @click="store.snapWindow(windowItem.windowId, 'left'); menuOpen = false">左半屏</button>
           <button type="button" :disabled="store.viewport.width < appDef.minWidth * 2" @click="store.snapWindow(windowItem.windowId, 'right'); menuOpen = false">右半屏</button>
           <button type="button" :disabled="windowItem.state !== 'normal' || store.viewport.width < 768" @click="startGeometry('move')">键盘移动</button>
           <button type="button" :disabled="windowItem.state !== 'normal' || store.viewport.width < 768" @click="startGeometry('resize')">键盘缩放</button>
           <button type="button" @click="store.resetWindowRect(windowItem.windowId); menuOpen = false">重置布局</button>
+          </template>
+          <button v-else type="button" @click="store.showHome(); menuOpen = false">显示桌面</button>
         </div>
         <button
           type="button"
@@ -338,6 +341,7 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   .desktop-window-frame { border-radius:0; }
   .desktop-window-frame:not(.is-focused) { visibility:hidden; pointer-events:none; }
+  .window-controls .is-maximize { display:none; }
 }
 
 .desktop-window-titlebar {
@@ -429,5 +433,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: var(--desktop-surface);
   user-select: text;
+}
+@media (pointer:coarse) {
+  .desktop-window-titlebar { height:44px; }
+  .window-control-btn { width:44px; height:44px; }
+  .window-menu { top:44px; }
 }
 </style>

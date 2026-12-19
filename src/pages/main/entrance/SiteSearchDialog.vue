@@ -42,6 +42,8 @@ const dialogEl = ref<HTMLDialogElement>()
 const inputEl = ref<HTMLInputElement>()
 const gridEl = ref<HTMLElement>()
 const activeIndex = ref(0)
+const visibleHeight = ref<number>()
+const visibleTop = ref(0)
 
 const serviceIcons: Readonly<Record<string, Component>> = {
   Lock,
@@ -66,20 +68,37 @@ watch(
   () => props.results,
   () => {
     activeIndex.value = 0
+    if (gridEl.value) gridEl.value.scrollTop = 0
   }
 )
 
 watch(
   () => props.open,
-  async (isOpen) => {
+  async (isOpen, _, onCleanup) => {
     const dialog = dialogEl.value
     if (!dialog) return
     if (isOpen) {
+      const viewport = window.visualViewport
+      if (viewport) {
+        const updateViewport = () => {
+          visibleHeight.value = viewport.scale === 1 ? viewport.height : undefined
+          visibleTop.value = viewport.scale === 1 ? viewport.offsetTop : 0
+        }
+        updateViewport()
+        viewport.addEventListener('resize', updateViewport)
+        viewport.addEventListener('scroll', updateViewport)
+        onCleanup(() => {
+          viewport.removeEventListener('resize', updateViewport)
+          viewport.removeEventListener('scroll', updateViewport)
+        })
+      }
       if (!dialog.open) {
         dialog.showModal()
       }
       activeIndex.value = 0
       await nextTick()
+      if (!dialog.open) return
+      if (gridEl.value) gridEl.value.scrollTop = 0
       inputEl.value?.focus()
       inputEl.value?.select()
     } else if (dialog.open) {
@@ -191,6 +210,10 @@ function triggerSelect(item: SiteSearchItem, openViaStore = false) {
   <dialog
     ref="dialogEl"
     class="site-search-dialog"
+    :style="{
+      '--search-height': visibleHeight === undefined ? undefined : `${visibleHeight}px`,
+      '--search-top': `${visibleTop}px`
+    }"
     aria-labelledby="site-search-dialog-title"
     @close="handleNativeClose"
     @click="handleBackdropClick"
@@ -235,7 +258,7 @@ function triggerSelect(item: SiteSearchItem, openViaStore = false) {
           </button>
         </div>
         <div class="search-modal-meta">
-          <span id="site-search-dialog-title" class="search-meta-title">
+          <span id="site-search-dialog-title" class="search-meta-title" role="status">
             {{
               query.trim()
                 ? `匹配到 ${displayedItems.length} 个结果`
@@ -537,15 +560,48 @@ function triggerSelect(item: SiteSearchItem, openViaStore = false) {
     color: var(--color-accent);
   }
 }
-@media (max-width: 600px) {
+@media (pointer: coarse), (max-width: 1024px) {
+  .search-modal-meta, .desktop-tile-group, .search-modal-empty p { font-size: 14px; }
+  .desktop-tile-name, .search-clear, .search-close, .search-modal-empty h3,
+  .search-modal-empty button { font-size: 16px; }
   .site-search-dialog {
-    margin-top: 24px;
+    --available-height: calc(var(--search-height, var(--viewport-height)) - 16px);
+    margin-top: calc(var(--search-top) + 8px);
+    max-height: var(--available-height);
   }
+  .site-search-modal {
+    max-height: calc(var(--available-height) - 2px);
+  }
+  .search-dropdown-body {
+    min-height: 0;
+    max-height: none;
+    overscroll-behavior: contain;
+  }
+  .search-input-bar {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .search-input-bar input {
+    font-size: 16px;
+    height: var(--touch-target);
+  }
+  .search-clear,
+  .search-close,
+  .search-modal-empty button {
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+    justify-content: center;
+  }
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .shortcut-key,
   .search-meta-hint {
     display: none;
   }
+}
+@media (max-width: 600px) {
   .desktop-icon-grid {
-    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr));
   }
 }
 @media (prefers-reduced-motion: reduce) {

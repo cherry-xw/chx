@@ -2,30 +2,59 @@
 import { ElIcon } from 'element-plus'
 import 'element-plus/es/components/icon/style/css'
 import { CaretLeft } from '@element-plus/icons-vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import MobileNavigation from './MobileNavigation.vue'
 import { RouterView, useRoute } from 'vue-router'
 import { useNavStore } from '@/stores/nav'
 import { storeToRefs } from 'pinia'
 const { nav } = storeToRefs(useNavStore())
 
 defineOptions({ name: 'BasicLayer' })
-const collapseState = ref(window.matchMedia('(max-width: 760px)').matches)
+const compactQuery = window.matchMedia('(max-width: 1024px), (pointer: coarse) and (hover: none)')
+const compact = ref(compactQuery.matches)
+const collapseState = ref(false)
+const tabsOpen = ref(false)
+const tabCount = ref(0)
+function updateLayout() {
+  compact.value = compactQuery.matches
+}
+compactQuery.addEventListener('change', updateLayout)
+onBeforeUnmount(() => compactQuery.removeEventListener('change', updateLayout))
 const route = useRoute()
+const chatViewport = ref<{ top: string; height: string }>()
+watch(() => route.name === 'chat', (active, _, onCleanup) => {
+  const viewport = window.visualViewport
+  if (!active || !viewport) return
+  function syncViewport() {
+    chatViewport.value = viewport?.scale === 1
+      ? { top: `${viewport.pageTop}px`, height: `${viewport.height}px` }
+      : undefined
+  }
+  syncViewport()
+  viewport.addEventListener('resize', syncViewport)
+  viewport.addEventListener('scroll', syncViewport)
+  onCleanup(() => {
+    viewport.removeEventListener('resize', syncViewport)
+    viewport.removeEventListener('scroll', syncViewport)
+    chatViewport.value = undefined
+  })
+}, { immediate: true })
 const desktopMode = computed(() => route.meta.desktopMode === true)
+watch([compact, desktopMode], () => { tabsOpen.value = false })
 </script>
 
 <template>
-  <div id="layer" class="flex absolute inset-0">
+  <div id="layer" class="flex absolute inset-0" :style="chatViewport" :class="{ compact: compact && !desktopMode }">
     <div
       id="main-navigation"
-      v-show="!desktopMode"
+      v-show="!desktopMode && !compact"
       class="nav flex flex-col h-full overflow-hidden"
       :class="{ collapse: collapseState }"
     >
       <RouterView name="nav" :data="nav" :collapse="collapseState"></RouterView>
     </div>
     <button
-      v-show="!desktopMode"
+      v-show="!desktopMode && !compact"
       type="button"
       class="collpase-btn"
       :class="{ rotate: collapseState }"
@@ -37,14 +66,26 @@ const desktopMode = computed(() => route.meta.desktopMode === true)
       <el-icon><CaretLeft /></el-icon>
     </button>
     <div class="main-column flex-1 flex flex-col">
-      <div v-show="!desktopMode" class="site-header" :inert="desktopMode"><RouterView name="header" /></div>
-      <RouterView />
+      <div v-show="!desktopMode" class="site-header" :inert="desktopMode">
+        <RouterView name="header" :compact="compact" :tab-count="tabCount" :tabs-open="tabsOpen" @open-tabs="tabsOpen = true" />
+        <MobileNavigation v-if="compact && !desktopMode" />
+      </div>
+      <RouterView :compact="compact" v-model:tabs-open="tabsOpen" @tab-count="tabCount = $event" />
     </div>
   </div>
 </template>
 
 <style lang="less" scoped>
 #layer {
+  height: var(--viewport-height);
+  &.compact {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    font-size: 16px;
+    --el-font-size-base: 16px;
+  }
+  .site-header {
+    flex: none;
+  }
   overflow: hidden;
   background: var(--color-background);
   .main-column {
@@ -80,11 +121,10 @@ const desktopMode = computed(() => route.meta.desktopMode === true)
       transform: rotate(180deg);
     }
   }
-  @media (max-width: 760px) {
-    .nav {
-      position: absolute;
-      z-index: 20;
-      box-shadow: 8px 0 24px #00000018;
+  @media (pointer: coarse) {
+    .collpase-btn {
+      width: var(--touch-target);
+      height: var(--touch-target);
     }
   }
 }

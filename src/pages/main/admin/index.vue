@@ -33,12 +33,15 @@ const isAdmin = computed(
 // 邀请码状态
 const inviteCodes = ref<InviteCodeItem[]>([])
 const inviteLoading = ref(false)
+const inviteError = ref('')
+const deletingCode = ref('')
 const createInviteLoading = ref(false)
 const inviteNote = ref('')
 const inviteDays = ref(7)
 
 // Pocket ID 配置状态
 const oidcLoading = ref(false)
+const oidcError = ref('')
 const oidcSaving = ref(false)
 const oidcEnabled = ref(false)
 const hasClientSecret = ref(false)
@@ -67,21 +70,25 @@ async function copyText(text: string, label = '已复制到剪贴板') {
 }
 
 async function loadInviteCodes() {
-  if (!isAdmin.value) return
+  if (!isAdmin.value || inviteLoading.value || createInviteLoading.value || deletingCode.value) return
+  inviteError.value = ''
   inviteLoading.value = true
   try {
     const res = await requestAdminInviteCodes().sync
     if (res.status && Array.isArray(res.data)) {
       inviteCodes.value = res.data
+    } else {
+      inviteError.value = res.msg || '获取邀请码列表失败'
     }
   } catch {
-    ElMessage.error('获取邀请码列表失败')
+    inviteError.value = '获取邀请码列表失败'
   } finally {
     inviteLoading.value = false
   }
 }
 
 async function handleCreateInviteCode() {
+  if (!isAdmin.value || createInviteLoading.value || inviteLoading.value) return
   createInviteLoading.value = true
   try {
     const res = await requestCreateInviteCode({
@@ -103,6 +110,8 @@ async function handleCreateInviteCode() {
 }
 
 async function handleDeleteInviteCode(code: string) {
+  if (!isAdmin.value || deletingCode.value || inviteLoading.value) return
+  deletingCode.value = code
   try {
     const res = await requestDeleteInviteCode(code).sync
     if (res.status) {
@@ -113,11 +122,14 @@ async function handleDeleteInviteCode(code: string) {
     }
   } catch {
     ElMessage.error('删除邀请码失败')
+  } finally {
+    deletingCode.value = ''
   }
 }
 
 async function loadPocketIdSettings() {
-  if (!isAdmin.value) return
+  if (!isAdmin.value || oidcLoading.value || oidcSaving.value) return
+  oidcError.value = ''
   oidcLoading.value = true
   try {
     const res = await requestAdminPocketIdSettings().sync
@@ -132,15 +144,18 @@ async function loadPocketIdSettings() {
           res.data.redirectUri || `${window.location.origin}/api/auth/pocket-id/callback`,
         scopes: res.data.scopes || 'openid profile email'
       }
+    } else {
+      oidcError.value = res.msg || '获取 Pocket ID 配置失败'
     }
   } catch {
-    ElMessage.error('获取 Pocket ID 配置失败')
+    oidcError.value = '获取 Pocket ID 配置失败'
   } finally {
     oidcLoading.value = false
   }
 }
 
 async function handleSavePocketId() {
+  if (!isAdmin.value || oidcLoading.value || oidcSaving.value || oidcError.value) return
   oidcSaving.value = true
   try {
     const res = await requestSaveAdminPocketIdSettings({
@@ -191,17 +206,20 @@ onMounted(() => {
               系统已禁止随意注册，新用户（本地注册或陌生 Pocket ID 首次激活）必须凭有效邀请码注册，单次使用后即失效。
             </p>
           </div>
-          <el-button size="small" :loading="inviteLoading" @click="loadInviteCodes">刷新</el-button>
+          <el-button size="small" :loading="inviteLoading" :disabled="createInviteLoading || !!deletingCode" @click="loadInviteCodes">
+            {{ inviteError ? '重试' : '刷新' }}
+          </el-button>
         </div>
 
-        <div class="invite-create-bar">
+        <form class="invite-create-bar" @submit.prevent="handleCreateInviteCode">
           <el-input
             v-model="inviteNote"
-            placeholder="备注说明（选填，例如：给某同事注册）"
+            aria-label="邀请码备注（选填）"
+            placeholder="备注说明（选填）"
             class="note-input"
-            @keydown.enter="handleCreateInviteCode"
+            :readonly="createInviteLoading"
           />
-          <select v-model.number="inviteDays" class="days-select" aria-label="邀请码有效天数">
+          <select v-model.number="inviteDays" :disabled="createInviteLoading" class="days-select" aria-label="邀请码有效天数">
             <option :value="1">有效期 1 天</option>
             <option :value="7">有效期 7 天</option>
             <option :value="30">有效期 30 天</option>
@@ -209,14 +227,17 @@ onMounted(() => {
           <el-button
             type="primary"
             :loading="createInviteLoading"
-            @click="handleCreateInviteCode"
+            :disabled="inviteLoading"
+            native-type="submit"
           >
             生成并复制邀请码
           </el-button>
-        </div>
+        </form>
 
-        <div class="invite-table-wrap">
-          <table class="invite-table">
+        <p v-if="inviteLoading" role="status">正在读取邀请码…</p>
+        <p v-else-if="inviteError" class="load-error" role="alert">{{ inviteError }}，请重试。</p>
+        <div v-if="inviteCodes.length || (!inviteError && !inviteLoading)" class="invite-table-wrap">
+          <table class="invite-table" aria-label="注册邀请码" role="table">
             <thead>
               <tr>
                 <th>邀请码</th>
@@ -232,11 +253,11 @@ onMounted(() => {
               <tr v-if="inviteCodes.length === 0">
                 <td colspan="7" class="empty-cell">暂无邀请码，点击上方按钮即可生成</td>
               </tr>
-              <tr v-for="item in inviteCodes" :key="item.code">
-                <td class="code-cell">
+              <tr v-for="item in inviteCodes" :key="item.code" role="row">
+                <td class="code-cell" role="cell">
                   <code>{{ item.code }}</code>
                 </td>
-                <td>
+                <td role="cell">
                   <span :class="['status-badge', `status-${item.status}`]">
                     {{
                       item.status === 'active'
@@ -247,14 +268,15 @@ onMounted(() => {
                     }}
                   </span>
                 </td>
-                <td>{{ item.note || '-' }}</td>
-                <td>{{ item.usedByUsername || '-' }}</td>
-                <td>{{ formatTime(item.createdAt) }}</td>
-                <td>{{ formatTime(item.expiresAt) }}</td>
-                <td class="action-cell">
+                <td class="meta-cell" role="cell"><span aria-hidden="true">备注</span>{{ item.note || '-' }}</td>
+                <td class="meta-cell" role="cell"><span aria-hidden="true">使用者</span>{{ item.usedByUsername || '-' }}</td>
+                <td class="meta-cell" role="cell"><span aria-hidden="true">创建时间</span>{{ formatTime(item.createdAt) }}</td>
+                <td class="meta-cell" role="cell"><span aria-hidden="true">过期时间</span>{{ formatTime(item.expiresAt) }}</td>
+                <td class="action-cell" role="cell">
                   <button
                     type="button"
                     class="link-btn"
+                    :aria-label="`复制邀请码 ${item.code}`"
                     @click="copyText(item.code, `已复制邀请码 ${item.code}`)"
                   >
                     复制
@@ -263,9 +285,11 @@ onMounted(() => {
                     v-if="item.status !== 'used'"
                     type="button"
                     class="link-btn danger"
+                    :aria-label="`作废邀请码 ${item.code}`"
+                    :disabled="inviteLoading || !!deletingCode"
                     @click="handleDeleteInviteCode(item.code)"
                   >
-                    作废
+                    {{ deletingCode === item.code ? '作废中…' : '作废' }}
                   </button>
                 </td>
               </tr>
@@ -280,7 +304,7 @@ onMounted(() => {
           <div>
             <h2 class="panel-title">
               Pocket ID 统一认证配置
-              <span :class="['status-badge', oidcEnabled ? 'status-active' : 'status-expired']">
+              <span v-if="!oidcLoading && !oidcError" :class="['status-badge', oidcEnabled ? 'status-active' : 'status-expired']">
                 {{ oidcEnabled ? '已启用' : '未配置' }}
               </span>
             </h2>
@@ -302,11 +326,19 @@ onMounted(() => {
           </ul>
         </div>
 
-        <div class="oidc-form">
+        <p v-if="oidcLoading" role="status">正在读取 Pocket ID 配置…</p>
+        <div v-else-if="oidcError" class="load-error" role="alert">
+          {{ oidcError }}
+          <el-button @click="loadPocketIdSettings">重新读取配置</el-button>
+        </div>
+        <fieldset v-else class="oidc-form" :disabled="oidcSaving" aria-label="Pocket ID 配置">
           <label class="form-item">
             <span class="form-label">Pocket ID 服务地址 (Issuer URL)</span>
             <el-input
               v-model="oidcForm.issuer"
+              inputmode="url"
+              autocapitalize="off"
+              :spellcheck="false"
               placeholder="例如：https://id.xcherry.top"
             />
           </label>
@@ -315,6 +347,8 @@ onMounted(() => {
             <span class="form-label">Client ID</span>
             <el-input
               v-model="oidcForm.clientId"
+              autocapitalize="off"
+              :spellcheck="false"
               placeholder="在 Pocket ID 后台创建的 OIDC Client ID"
             />
           </label>
@@ -332,21 +366,21 @@ onMounted(() => {
             />
           </label>
 
-          <label class="form-item">
-            <span class="form-label">
+          <div class="form-item">
+            <label class="form-label" for="oidc-redirect-uri">
               回调地址 (Callback / Redirect URI — 请填入 Pocket ID 后台)
-            </span>
+            </label>
             <div class="inline-row">
-              <el-input v-model="oidcForm.redirectUri" />
+              <el-input id="oidc-redirect-uri" v-model="oidcForm.redirectUri" inputmode="url" autocapitalize="off" :spellcheck="false" />
               <el-button @click="copyText(oidcForm.redirectUri, '已复制回调地址')">
                 复制回调地址
               </el-button>
             </div>
-          </label>
+          </div>
 
           <label class="form-item">
             <span class="form-label">授权范围 (Scopes)</span>
-            <el-input v-model="oidcForm.scopes" placeholder="openid profile email" />
+            <el-input v-model="oidcForm.scopes" autocapitalize="off" :spellcheck="false" placeholder="openid profile email" />
           </label>
 
           <div class="form-actions">
@@ -354,7 +388,7 @@ onMounted(() => {
               保存 Pocket ID 配置并立即生效
             </el-button>
           </div>
-        </div>
+        </fieldset>
       </section>
     </div>
   </div>
@@ -362,7 +396,8 @@ onMounted(() => {
 
 <style scoped>
 .admin-page {
-  padding: 20px;
+  container: admin / inline-size;
+  padding: clamp(12px, 2vw, 20px);
   max-width: 1180px;
   margin: 0 auto;
 }
@@ -399,6 +434,7 @@ onMounted(() => {
 }
 
 .panel-title {
+  flex-wrap: wrap;
   margin: 0;
   font-size: 16px;
   font-weight: 600;
@@ -464,6 +500,7 @@ onMounted(() => {
 }
 
 .code-cell code {
+  user-select: all;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-weight: 600;
   color: var(--color-accent);
@@ -530,6 +567,9 @@ onMounted(() => {
 }
 
 .oidc-form {
+  min-width: 0;
+  padding: 0;
+  border: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -561,5 +601,131 @@ onMounted(() => {
   display: flex;
   justify-content: flex-start;
   margin-top: 4px;
+}
+
+.meta-cell > span {
+  display: none;
+}
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  background: var(--color-state-danger-bg);
+  color: var(--color-state-danger-fg);
+}
+.link-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@container admin (max-width: 850px) {
+  .admin-grid {
+    gap: 12px;
+  }
+  .admin-panel, .admin-Forbidden {
+    min-width: 0;
+    padding: 12px;
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+  .invite-table-wrap {
+    overflow: visible;
+    border: 0;
+  }
+  .invite-table {
+    display: block;
+  }
+  .invite-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .invite-table tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 10px;
+  }
+  .invite-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+  }
+  .invite-table td {
+    white-space: normal;
+    padding: 5px 10px;
+    border: 0;
+    min-width: 0;
+  }
+  .invite-table td:nth-child(-n + 2) {
+    background: var(--color-panel-header);
+    align-content: center;
+  }
+  .meta-cell, .action-cell, .empty-cell {
+    grid-column: 1 / -1;
+  }
+  .invite-table .meta-cell {
+    display: grid;
+    grid-template-columns: 5em minmax(0, 1fr);
+    gap: 6px;
+    text-align: right;
+  }
+  .meta-cell > span {
+    display: block;
+    text-align: left;
+    color: var(--color-text-secondary);
+  }
+  .invite-table .action-cell {
+    border-top: 1px solid var(--color-border);
+    margin-top: 4px;
+  }
+  .link-btn {
+    flex: 1;
+    font-size: 14px;
+    min-height: var(--touch-target);
+    border-radius: 3px;
+    background: var(--color-accent-soft);
+  }
+  .link-btn.danger {
+    color: var(--color-state-danger-fg);
+    background: var(--color-state-danger-bg);
+  }
+}
+@container admin (max-width: 600px) {
+  .invite-create-bar, .inline-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .note-input, .days-select, .inline-row :deep(.el-input) {
+    min-width: 0;
+  }
+  .form-actions .el-button {
+    width: 100%;
+  }
+  .admin-page .el-button {
+    height: auto;
+    white-space: normal;
+    line-height: 1.4;
+    min-height: var(--touch-target);
+  }
+  .rule-box { padding: 10px; }
+  .secret-hint { display: block; }
+}
+@media (pointer: coarse), (max-width: 1024px) {
+  .panel-desc, .status-badge, .rule-box, .invite-table { font-size: 14px; }
+  .form-label, .link-btn { font-size: 16px; }
+  .admin-page :deep(.el-input__inner), .days-select {
+    font-size: 16px;
+    scroll-margin-block: 16px;
+  }
+  .admin-page :deep(.el-input__wrapper), .admin-page .el-button, .days-select, .link-btn {
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+  }
 }
 </style>

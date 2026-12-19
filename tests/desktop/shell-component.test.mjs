@@ -78,7 +78,8 @@ async function mount(t) {
     get offsetHeight() { return this.tag === 'header' ? 44 : 80 }
     closest(selector) {
       const attrs = selector.split(',').map(s => s.trim().replace(/^\[|\]$/g, ''))
-      let cur = this
+      if (attrs.some(attr => this.props?.[attr] !== undefined)) return this
+      let cur = this.parent
       while (cur) {
         if (attrs.some(attr => cur.props?.[attr] !== undefined)) return cur
         cur = cur.parent

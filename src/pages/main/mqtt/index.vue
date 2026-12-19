@@ -35,6 +35,8 @@ const account = useUserInfoStore()
 const views = { control: '设备控制', manage: '设备管理', debug: 'MQTT 调试' }
 const view = ref<keyof typeof views>('control')
 const debugOpened = ref(false)
+const debugSections = { connection: '连接', subscriptions: '订阅', messages: '消息' }
+const debugSection = ref<keyof typeof debugSections>('connection')
 const sessionKey = ref(0)
 function selectView(key: keyof typeof views) {
   view.value = key
@@ -43,6 +45,7 @@ function selectView(key: keyof typeof views) {
 function resetSession() {
   sessionKey.value++
   debugOpened.value = false
+  debugSection.value = 'connection'
   view.value = 'control'
   disconnect()
   clearMessages()
@@ -227,7 +230,16 @@ function wiggle(event: PointerEvent, leaving = false) {
           </button>
         </div></Transition
       >
-      <div class="workspace-grid">
+      <nav class="debug-sections" aria-label="外部 MQTT 调试分区">
+        <button
+          v-for="(label, key) in debugSections"
+          :key="key"
+          type="button"
+          :aria-pressed="debugSection === key"
+          @click="debugSection = key"
+        >{{ label }}</button>
+      </nav>
+      <div class="workspace-grid" :data-section="debugSection">
         <div class="connection-column mqtt-enter">
           <Connect :state="state" @connect="connect" @disconnect="disconnect" />
         </div>
@@ -268,7 +280,8 @@ function wiggle(event: PointerEvent, leaving = false) {
   margin-bottom: 18px;
   border-bottom: 1px solid var(--color-border);
 }
-.workspace-views button {
+.debug-sections { display: none; }
+:is(.workspace-views, .debug-sections) button {
   color: var(--color-text);
   background: transparent;
   border: 1px solid transparent;
@@ -276,10 +289,30 @@ function wiggle(event: PointerEvent, leaving = false) {
   padding: 8px 12px;
   cursor: pointer;
 }
-.workspace-views button:hover,
-.workspace-views button[aria-pressed='true'] {
+:is(.workspace-views, .debug-sections) button[aria-pressed='true'] {
   color: var(--color-accent);
   background: var(--color-accent-soft);
   border-color: var(--color-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.workspace-views, .debug-sections) button:hover { border-color: var(--color-accent); }
+}
+@container mqtt-workspace (max-width: 1000px) {
+  .workspace-views, .debug-sections {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+  }
+  .debug-sections {
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--color-panel-header);
+  }
+  :is(.workspace-views, .debug-sections) button {
+    padding: 4px 2px;
+    min-height: var(--touch-target);
+  }
 }
 </style>

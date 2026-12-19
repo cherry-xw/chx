@@ -298,6 +298,11 @@ async function startSession() {
   }
 }
 
+const touchKeys = [
+  ['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl+C', '\x03'], ['←', '\x1b[D'],
+  ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['→', '\x1b[C'], ['回车', '\r']
+] as const
+
 async function sendInput(connId: string, data: string) {
   if (!ownsSession() || !canInput.value || !terminalId || pastePending) return
   if (data.length > 1 && /[\r\n]/.test(data)) {
@@ -597,6 +602,12 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="container" class="terminal-surface" aria-label="远程终端" />
+    <div class="touch-keys" role="group" aria-label="终端辅助键">
+      <button v-for="[label, data] in touchKeys" :key="label" type="button" :disabled="!canInput"
+        @mousedown.prevent @click="connectionId && sendInput(connectionId, data)">{{ label }}</button>
+      <button type="button" @click="openSearchBar">查找</button>
+      <button type="button" :disabled="!canInput" @click="clipboard('paste')">粘贴</button>
+    </div>
     </div>
   </div>
 </template>
@@ -622,6 +633,7 @@ onBeforeUnmount(() => {
 @media (pointer: coarse) { .side-width-handle { width: 10px; } }
 
 .terminal-search-bar {
+  max-width:calc(100% - 24px);
   position: absolute;
   top: 8px;
   right: 12px;
@@ -641,6 +653,7 @@ onBeforeUnmount(() => {
 }
 
 .terminal-search-bar input {
+  min-width:0;
   width: 180px;
   min-height: 30px;
   padding: 4px 8px;
@@ -701,5 +714,15 @@ onBeforeUnmount(() => {
   padding: 6px;
   overflow: hidden;
   background: #10141c;
+}
+.touch-keys { display:none; flex:none; overflow-x:auto; gap:4px; padding:4px; }
+.touch-keys button { flex:none; min-width:44px; min-height:44px; padding:4px 8px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface); color:var(--color-text); }
+.touch-keys button:disabled { color:var(--color-text-muted); }
+.terminal-search-bar button { flex:none; }
+@container (max-width:768px) { .touch-keys { display:flex; } }
+@media (any-pointer:coarse) {
+  .touch-keys { display:flex; }
+  .terminal-search-bar :is(input,button) { min-height:44px; }
+  .terminal-search-bar input { font-size:16px; }
 }
 </style>

@@ -138,9 +138,9 @@ async function returnToConfiguration() {
     <h1 id="desktop-login-title">{{ store.loginDraft?.label || '登录服务器' }}</h1>
     <p v-if="error || store.identityError || (attempt?.error && !notice)" id="ssh-login-error" class="login-error" role="alert">{{ error || store.identityError || attempt?.error?.message }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <form class="password-form" @submit.prevent="authenticate">
+    <form class="password-form" autocapitalize="off" :spellcheck="false" @submit.prevent="authenticate">
       <label for="ssh-host">主机地址</label><input id="ssh-host" v-model="host" autocomplete="hostname" required :disabled="busy" />
-      <label for="ssh-port">端口</label><input id="ssh-port" v-model.number="port" type="number" min="1" max="65535" required :disabled="busy" />
+      <label for="ssh-port">端口</label><input id="ssh-port" v-model.number="port" type="number" inputmode="numeric" min="1" max="65535" required :disabled="busy" />
       <label for="ssh-user">SSH 用户名</label><input id="ssh-user" v-model="username" autocomplete="username" required :disabled="busy" />
       <label for="ssh-password">SSH 密码</label>
       <div class="password-control"><input id="ssh-password" ref="passwordInput" v-model="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :disabled="busy" :aria-describedby="error ? 'ssh-login-error' : undefined" /><button type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" :aria-pressed="showPassword" :disabled="busy" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button></div>
@@ -160,5 +160,12 @@ async function returnToConfiguration() {
 .password-form > input { min-height:44px; min-width:0; padding:10px 12px; border:1px solid var(--color-border-hover); border-radius:4px; background:var(--color-surface); color:var(--color-text); font:inherit; } code { display:block; overflow-wrap:anywhere; }
 button { min-height:44px; padding:8px 12px; border:1px solid var(--color-border); border-radius:4px; background:var(--color-surface); color:var(--color-text); font:inherit; cursor:pointer; }button.login-primary { background:var(--color-accent); color:var(--color-on-accent); border-color:var(--color-accent); }button:disabled { cursor:not-allowed; background:var(--color-background-soft); color:var(--color-text-muted); }button.return-configuration { border-color:transparent; background:transparent; color:var(--color-accent); }.login-error { max-width:400px; padding:12px; border:1px solid var(--color-border-hover); background:var(--color-surface); border-radius:4px; overflow-wrap:anywhere; }
 :is(input,button):focus-visible { outline:2px solid var(--color-accent); outline-offset:3px; }
-@media(max-height:560px) { .desktop-login { justify-content:flex-start; gap:12px; padding:20px 16px; }.desktop-login>svg { width:32px; height:32px; } }
+.desktop-login { bottom:0; justify-content:safe center; overscroll-behavior:contain; padding-bottom:calc(24px + env(safe-area-inset-bottom)); }
+.desktop-login > * { flex:none; max-width:100%; overflow-wrap:anywhere; }
+.password-form { grid-template-columns:minmax(0,1fr); font-size:16px; }
+@media(max-height:560px), (max-width:600px) {
+  .desktop-login { gap:12px; padding-inline:16px; padding-top:16px; }
+  .desktop-login>svg { width:32px; height:32px; }
+  .password-form { gap:8px; }
+}
 </style>
