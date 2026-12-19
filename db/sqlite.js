@@ -12,6 +12,7 @@ const CHAT_METADATA_MIGRATION_VERSION = '007_site_chat_metadata';
 const SHARED_CHAT_MIGRATION_VERSION = '008_shared_chat_links';
 const IOT_MIGRATION_VERSION = '009_iot_relays';
 const BINDING_VERSION = '010_iot_factory_binding';
+const TRANSFER_VERSION = '011_transfer_messages';
 
 function initSchema(db) {
   db.exec(`
@@ -337,6 +338,19 @@ function initSchema(db) {
         CREATE UNIQUE INDEX idx_iot_code ON iot_bind_codes(device_id) WHERE used_at IS NULL AND revoked_at IS NULL;
       `);
       insertMigrationStmt.run(BINDING_VERSION, new Date().toISOString());
+    }).immediate();
+  }
+  if (!selectMigrationStmt.get(TRANSFER_VERSION)) {
+    db.transaction(() => {
+      db.exec(`CREATE TABLE transfer_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        request_key TEXT NOT NULL, name TEXT NOT NULL, text TEXT, filename TEXT, created INTEGER NOT NULL,
+        CHECK ((text IS NULL) != (filename IS NULL)),
+        UNIQUE(owner, request_key)
+      );
+      CREATE INDEX transfer_history ON transfer_messages(owner,id);
+      CREATE INDEX transfer_expiry ON transfer_messages(created);`);
+      insertMigrationStmt.run(TRANSFER_VERSION, new Date().toISOString());
     }).immediate();
   }
 }

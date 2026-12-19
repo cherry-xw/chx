@@ -1,6 +1,6 @@
 {
   "name": "cheryservice",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "private": true,
   "engines": {
     "node": ">=22.12 <23"

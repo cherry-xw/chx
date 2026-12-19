@@ -10,6 +10,7 @@ const { createTokenService } = require('./utils/token');
 const { createOidcService } = require('./utils/oidc');
 const { createAuthRouter } = require('./routes/users');
 const { createSharedChat } = require('./routes/sharedChat');
+const { createTransfer } = require('./routes/transfer');
 const { createIot } = require('./routes/iot');
 const { chatError, createChatUpstream } = require('./utils/chatUpstream');
 
@@ -99,6 +100,7 @@ function createApp(options = {}) {
 
   const upstream = createChatUpstream({ ...config.siteChat, fetchImpl: options.chatFetchImpl });
   const chat = createSharedChat({ db, upstream, authRepo, tokenService });
+  const transfer = createTransfer({ db, authRepo, tokenService });
   const iot = createIot({ db, authRepo, tokenService, oidcService, config: config.iot, relayOptions: options.relayOptions });
   app.get(`${config.prefix}/auth/pocket-id/callback`, iot.reauthCallback);
   app.locals.iot = iot;
@@ -110,11 +112,13 @@ function createApp(options = {}) {
     oidcService,
     onLogout(sid) {
       chat.closeSession(sid);
+      transfer.closeSession(sid);
       iot.closeSession(sid);
     }
   });
   app.use(config.prefix, authRouter);
   app.use(`${config.prefix}/chat`, chat.router);
+  app.use(`${config.prefix}/transfer`, transfer.router);
   app.use(`${config.prefix}/iot`, iot.router);
   app.get(`${config.prefix}/device/list`, iot.legacyList);
 

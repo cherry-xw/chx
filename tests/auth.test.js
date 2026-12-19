@@ -88,6 +88,56 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body, onWrite
   });
 }
 
+test('transfer isolates sessions, relays SDP and stores only filenames for direct files', { timeout: 5000 }, async t => {
+  const app = createApp({ enableLogger: false, config: { sqlitePath: ':memory:' } });
+  const { db, authRepo, tokenService } = app.locals;
+  for (const id of ['a','b']) db.prepare("INSERT INTO users(id,name,created_at,updated_at) VALUES(?,?,'','')").run(id,id);
+  const streams = [];
+  t.after(async () => {
+    for (const client of streams) await client.request('POST', '/api/logout', { refreshToken: client.tokens.refreshToken });
+    await Promise.all(streams.map(client => client.done));
+    db.close();
+  });
+  async function open(id) {
+    const tokens = tokenService.issueTokenPair(authRepo.findUserById(id));
+    const events = [];
+    const request = (method, url, body, onWrite) => invokeApp(app, { method, url, body, onWrite, headers: { authorization: tokens.accessToken } });
+    const ready = Promise.withResolvers();
+    const done = request('GET', '/api/transfer/events?name=pc', undefined, line => {
+      events.push(JSON.parse(line.slice(6)));
+      ready.resolve();
+    });
+    await ready.promise;
+    const client = { tokens, done, events, request, id: events[0].id };
+    streams.push(client);
+    return client;
+  }
+  const a = await open('a'), b = await open('b'), phone = await open('a');
+  assert.equal(b.events.at(-1).items.length, 1);
+  const path = '/api/transfer/messages';
+  const msg = { from: a.id, key: 'k', filename: '图.png' };
+  assert.equal((await phone.request('POST', path, msg)).status, 404);
+  assert.equal((await a.request('POST', path, { ...msg, text: 'bytes' })).status, 400);
+  assert.equal((await a.request('POST', path, { ...msg, data: 'bytes' })).status, 400);
+  const saved = await a.request('POST', path, msg);
+  assert.equal(saved.status, 200);
+  assert.equal((await a.request('POST', path, msg)).json.data.id, saved.json.data.id);
+  assert.equal(phone.events.filter(e => e.type === 'message').length, 1);
+  assert.deepEqual(db.prepare('SELECT text,filename FROM transfer_messages').get(), { text: null, filename: '图.png' });
+  const signal = { from: a.id, to: phone.id, call: 'c', type: 'offer', sdp: 'v=0' };
+  assert.equal((await a.request('POST', '/api/transfer/signal', signal)).status, 200);
+  assert.equal(phone.events.at(-1).from, a.id);
+  assert.equal((await a.request('POST', '/api/transfer/signal', { ...signal, to: b.id })).status, 404);
+  assert.equal((await b.request('DELETE', `${path}/${saved.json.data.id}`)).status, 404);
+  assert.equal((await b.request('GET', `${path}?before=100`)).json.data.length, 0);
+  assert.equal((await a.request('POST', path, { from: a.id, key: 'text', text: 'hello' })).status, 200);
+  db.prepare('UPDATE transfer_messages SET created=0 WHERE filename IS NOT NULL').run();
+  assert.deepEqual((await phone.request('GET', `${path}?before=100`)).json.data.map(m => m.text), ['hello']);
+  await phone.request('DELETE', path);
+  assert.equal(a.events.at(-1).type, 'remove');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM transfer_messages').get().n, 0);
+});
+
 test('production permits only the configured HTTPS browser origin', async t => {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
