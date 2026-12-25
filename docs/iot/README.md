@@ -10,6 +10,8 @@
 
 ## 接口与状态
 
+账号尺寸偏好：`GET /api/iot/tile-sizes` 返回 `data:{sizes:{},updatedAt:0}`（初始值）。`PATCH` 同路径提交 `{"deviceId":"esp01-112233aabbcc","size":"2x1"}` 或 `{"reset":true}`，返回完整快照。合法档位 `1x1/2x1/1x2/2x2`，默认 `2x2` 不存；非法参数 400，非本人设备 404。SQLite `iot_tile_sizes` 按账号保存，解绑清除对应项。服务端事务合并单卡修改，同卡最后写入生效，`updatedAt` 为递增毫秒时间戳。[前端同步](../../workspace/frontend/src/pages/main/mqtt/useTileSizes.ts)在进入控制页和窗口重新聚焦时读取，通过 storage 同步同源标签。同步失败提示用户并保留本机选择，重新读取成功以服务端为准。
+
 设备管理是唯一登记与配置入口。一台硬件对应一个 `deviceId`，同型号多台也分别登记、配置凭据、维护状态与指令记录。设备控制展示当前账号全部已登记实例，不按在线状态过滤。登记成功即显示，首次连接前和断线后均标为「离线」并禁用控制，重新上线后原卡片更新。只有成功读取到零条登记记录时才显示「暂无设备」，控制页不提供添加入口。当前登记协议仅支持 ESP-01S MQTT V1；仅该协议的实例显示继电器操作，其他硬件须按各自协议接入，不能默认套用开关。
 
 1. [出厂绑定 V1](https://git.xcherry.top/cherry-xw/esp01/src/commit/28df773/docs/factory-binding.md) 平台契约：`/api/iot/devices` 支持 GET、`/:id` GET 与 PATCH `{name}`；`POST /bind` 接受 `{deviceId,bindCode,name?}`，可离线绑定，二维码为 JSON `{version:1,deviceId,bindCode}`，使用 jsQR 本地识图、uqr 本地生成。按账号、来源及设备限速，事务消费一次性 HMAC 码。`POST /:id/unbind` 重新核验本地密码或 Pocket ID，清空归属、别名和快照，可选 `transfer:true` 返回 15 分钟转让码；用户另清 Wi-Fi。历史与推送按授权代次隔离，未确认输出时不能转交。禁止用户直接注册、换密、删除硬件。退出撤销该用户所有现有 IoT 会话。

@@ -86,7 +86,11 @@ noVNC 的个人服务入口目标是统一打开小主机控制页，而非直�
 
 [工作流](../../workspace/frontend/src/pages/main/workflow/index.vue)点击添加与拖放共用画布坐标变换；节点配置提供目标节点选择，和画布连线共用校验。撤销、重做和本机 IndexedDB 保存只记录业务图，不含视口和选择状态。[WebGPU](../../workspace/frontend/src/pages/practice/draw/) 与 [2D](../../workspace/frontend/src/pages/main/navigation/) 均为静态示例，随可用尺寸和像素比重绘，无笔迹输入。
 
+桌面[左侧导航](../../workspace/frontend/src/components/layer/nav.vue)初始化时展开有子项的一级目录，显示二级入口。手动折叠仅在当前导航实例生效。
+
 ### 站内 MQTT
+
+[设备控制](../../workspace/frontend/src/pages/main/mqtt/DevicePanel.vue)按两列自动排布。1×1 显示名称、设备 ID 和在线状态；2×1 增加输出、操作和最近回执；1×2 显示摘要和四项遥测；默认 2×2 汇总以上内容、固件版本与可展开的操作记录。阻断提示始终可见。容器 ≤600px 时单列，保留各档内容与尺寸选择。可逐卡恢复或整页重置，保存规则见[账号尺寸偏好](../iot/README.md#接口与状态)。
 
 宽屏并排展示连接和数据区，1480px 起展示连接、订阅、消息三栏；2000px 起选中消息后列表与详情并排。
 
