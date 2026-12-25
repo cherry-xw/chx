@@ -17,7 +17,7 @@
 1. [出厂绑定 V1](https://git.xcherry.top/cherry-xw/esp01/src/commit/28df773/docs/factory-binding.md) 平台契约：`/api/iot/devices` 支持 GET、`/:id` GET 与 PATCH `{name}`；`POST /bind` 接受 `{deviceId,bindCode,name?}`，可离线绑定，二维码为 JSON `{version:1,deviceId,bindCode}`，使用 jsQR 本地识图、uqr 本地生成。按账号、来源及设备限速，事务消费一次性 HMAC 码。`POST /:id/unbind` 重新核验本地密码或 Pocket ID，清空归属、别名和快照，可选 `transfer:true` 返回 15 分钟转让码；用户另清 Wi-Fi。历史与推送按授权代次隔离，未确认输出时不能转交。禁止用户直接注册、换密、删除硬件。退出撤销该用户所有现有 IoT 会话。
 2. 设备使用 `chx_<deviceId>`、Clean Session、MQTT 3.1.1、QoS 1、离线遗嘱。仅可订阅本机 `cmd`，发布本机 `info/state/availability/ack`。本次连接已订阅、上报 V1 信息、状态和 online 才就绪。重启仅恢复末次快照与操作记录，未决操作标为未知。状态超过 90 秒（固件每 60 秒上报）只允许查询。
 3. `POST /api/iot/mqtt-ticket` 换取 60 秒内可用一次的票据，浏览器经 `wss://<主站>/api/iot/mqtt` 订阅自己的只读事件主题（QoS 1）；每次转发检查会话，重连重新取票并读取设备列表。事件驱动刷新，断流时用 HTTPS 重新核对。设备密码不进入浏览器连接配置。调试面板支持平台反馈和独立手动连接，后者不保存凭据；`GET /api/iot/device/list`（兼容 `/api/device/list`）仅返回当前用户的设备摘要。
-4. `POST /api/iot/devices/:id/commands` 提交 `{"action":"get","requestId":"read-1"}` 或 `{"action":"set","requestId":"on-1","sessionId":"87a492bcf13d8e20","expectedSeq":0,"relay":true}`，必须使用页面所见会话和序号。响应 `{status:true,msg,data}` 中的 `pending` 只代表受理。先落库再发非保留命令；同 ID 同参数返回已有结果，换参数、并发、过期或离线拒绝。匹配设备、会话和 requestId 的有效 `ack` 决定结果；状态以最新有效 `state` 为准。断线、超时显示未知，重新查询，禁止补发 set。关机须二次确认。
+4. `POST /api/iot/devices/:id/commands` 提交 `{"action":"get","requestId":"read-1"}` 或 `{"action":"set","requestId":"on-1","sessionId":"87a492bcf13d8e20","expectedSeq":0,"relay":true}`，必须使用页面所见会话和序号。响应 `{status:true,msg,data}` 中的 `pending` 只代表受理。先落库再发非保留命令；同 ID 同参数返回已有结果，换参数、并发、过期或离线拒绝。匹配设备、会话和 requestId 的有效 `ack` 决定结果；状态以最新有效 `state` 为准。断线、超时显示未知，重新查询，禁止补发 set。在线且状态有效时单击电源直接切换，关闭不再二次确认。等待时显示目标亮暗和处理中标记，禁止连点；失败回到上报状态。状态过期或未知时原位查询，离线点击操作只提示“设备离线”。
 
 指令返回示例：HTTP 202，`{"status":true,"msg":"已受理，等待设备回执","data":{"requestId":"on-1","status":"pending"}}`。设备断开或 8 秒未回执时，记录为 `unknown`，超时的 set 仅在连接仍就绪时自动补一次 get。设备拒绝为 `failed`，有效成功回执为 `success`；上报序号落后于回执时禁止新写入。设备列表每台附最近 10 条操作。旧序号提交返回 HTTP 409，`{"status":false,"msg":"设备状态已变化或过期，请刷新后重新确认","data":null}`。跨用户请求设备详情返回 404。服务未开启时返回 503。
 
@@ -37,4 +37,4 @@
 
 1. 配置 `IOT_FACTORY_USERS`（逗号分隔站点用户 ID）、`IOT_FACTORY_HOST`（与 MQTT TLS 证书匹配的域名）、`IOT_BIND_SECRET`（独立高熵随机密钥，至少 32 字节，变更会使在外码失效）。生产人员通过 `/api/iot/admin/devices` 列档，POST `/provision` 提交 `{deviceId}` 一次领取写入参数，工位另生成热点密码。`pending` 自动工测 get；核对回读、清测试 Wi-Fi 后 POST `/:id/release` 放行并一次签发首绑码。`/:id/disable` 断连，`/:id/rotate` 换密后重新工测，`/:id/reissue` 核验后补码。旧库 009 升级保留记录；生产旧机按计划单独清理。
 2. 新固件只配 Wi-Fi，用户在设备管理扫码或手填绑定。绑定、重连、过期需新 get 回执和后续匹配状态才能写入，均不自动切换输出。
-3. 待控制页显示在线，依次查询、开启、取消关闭、确认关闭，核对回执和输出；按键后旧序号应被拒绝，断网后离线禁用，重连只同步，不重放。切换用户核对隔离，检查断流重连和明暗主题、窄屏与键盘操作。
+3. 待控制页显示在线，使用允许断电的设备依次查询、单击开启和关闭，核对等待期间防重复、回执和输出；按键后旧序号应被拒绝，断网后离线禁用，重连只同步，不重放。切换用户核对隔离，检查断流重连和明暗主题、窄屏与键盘操作。
