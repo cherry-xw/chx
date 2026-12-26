@@ -1,6 +1,6 @@
 # ESP-01S 继电器控制
 
-适配 [esp01 MQTT V1](https://git.xcherry.top/cherry-xw/esp01/src/commit/e8e003843246e711c9f66312881f7e64b9177685/docs/mqtt-v1.md)（`src/protocol.h`、`src/mqtt.cpp`）。本页维护平台契约；固件控制的是输出引脚，不代表触点或打印机反馈。
+适配 [esp01 MQTT V1](https://git.xcherry.top/cherry-xw/esp01/src/commit/924270f96abecca09ab8d1771007bddcf79726cf/docs/mqtt-v1.md)（`src/protocol.h`、`src/mqtt.cpp`）。本页维护平台契约；固件控制的是输出引脚，不代表触点或打印机反馈。
 
 | 修改意图 | 权威说明 | 代码入口 | 关键符号 | 验证入口 |
 | --- | --- | --- | --- | --- |
@@ -9,6 +9,8 @@
 | 设备操作与反馈 | [工作台](../frontend/README.md) | [设备面板](../../workspace/frontend/src/pages/main/mqtt/DevicePanel.vue)、[反馈同步](../../workspace/frontend/src/pages/main/mqtt/useRelayControl.ts)、[API](../../workspace/frontend/src/api/devices.ts) | `DevicePanel`, `useRelayControl` | [MQTT 回归](../../workspace/frontend/tests/mqtt.test.mjs)、`npm run test:frontend`、`npm run build:frontend` |
 
 ## 接口与状态
+
+在线指示灯：0.5.2 起 `info.capabilities` 可声明 `indicator`。设备接口返回 `capabilities`、`state.indicatorEnabled`（布尔偏好，非瞬时亮灭）。关闭仅取消在线常亮，配网、连接提示由固件管理，重启保留。离线仅展示上次核实值。设备所有者通过下述命令接口提交 `{"action":"setIndicator","requestId":"led-1","sessionId":"87a492bcf13d8e20","expectedSeq":0,"indicatorEnabled":false}`，禁止混传 `relay`。与继电器共用会话、序号、并发与去重规则；仅实际变化时序号加一，来源为 MQTT。继电器保持原值，成功回执与后续状态须匹配序号及两项布尔值才确认保存。`STORAGE_FAILED` 表示未保存；超时仅在就绪时查询，禁止重发写命令。验收时核对开关前后输出、重启读回及旧固件隐藏入口。
 
 账号尺寸偏好：`GET /api/iot/tile-sizes` 返回 `data:{sizes:{},updatedAt:0}`（初始值）。`PATCH` 同路径提交 `{"deviceId":"esp01-112233aabbcc","size":"2x1"}` 或 `{"reset":true}`，返回完整快照。合法档位 `1x1/2x1/1x2/2x2`，默认 `2x2` 不存；非法参数 400，非本人设备 404。SQLite `iot_tile_sizes` 按账号保存，解绑清除对应项。服务端事务合并单卡修改，同卡最后写入生效，`updatedAt` 为递增毫秒时间戳。[前端同步](../../workspace/frontend/src/pages/main/mqtt/useTileSizes.ts)在进入控制页和窗口重新聚焦时读取，通过 storage 同步同源标签。同步失败提示用户并保留本机选择，重新读取成功以服务端为准。
 
